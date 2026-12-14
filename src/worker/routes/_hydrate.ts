@@ -75,6 +75,29 @@ export async function hydrateTasks(
        WHERE k.task_id IN (${ph})`
   );
 
+  // Child cards, both ways: the cards under this one, and the one it sits under.
+  const childRows = await chunkedIn(
+    db,
+    ids,
+    (ph) => `SELECT id, seq, title, status, due_date, parent_task_id
+       FROM tasks WHERE parent_task_id IN (${ph}) ORDER BY position, created_at`
+  );
+  const parentIds = [
+    ...new Set(tasks.map((t) => t.parent_task_id as string | null).filter((x): x is string => !!x)),
+  ];
+  const parentRows = await chunkedIn(
+    db,
+    parentIds,
+    (ph) => `SELECT id, seq, title, status FROM tasks WHERE id IN (${ph})`
+  );
+  const parentById = new Map(parentRows.map((r) => [r.id as string, r]));
+  const childrenByTask = new Map<string, unknown[]>();
+  for (const { parent_task_id, ...child } of childRows) {
+    const arr = childrenByTask.get(parent_task_id as string) ?? [];
+    arr.push(child);
+    childrenByTask.set(parent_task_id as string, arr);
+  }
+
   const labelsByTask = new Map<string, unknown[]>();
   for (const r of labelRows as Record<string, unknown>[]) {
     const arr = labelsByTask.get(r.task_id as string) ?? [];
@@ -119,6 +142,9 @@ export async function hydrateTasks(
     (t as Record<string, unknown>).depends_on = depsByTask.get(t.id as string) ?? [];
     (t as Record<string, unknown>).blocks = blocksByTask.get(t.id as string) ?? [];
     (t as Record<string, unknown>).related = linksByTask.get(t.id as string) ?? [];
+    (t as Record<string, unknown>).children = childrenByTask.get(t.id as string) ?? [];
+    (t as Record<string, unknown>).parent =
+      parentById.get(t.parent_task_id as string) ?? null;
   }
   return tasks;
 }

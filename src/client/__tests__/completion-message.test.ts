@@ -1,6 +1,5 @@
-// What the toast says. The second half matters most: completing a blocker now
-// writes a planned date onto other tasks, and an automatic write you cannot see
-// is how a tool stops being predictable.
+// What the toast says. Completing a blocker names what it freed; planning it for
+// today is the toast's button, so the words must not claim it already happened.
 
 import { describe, it, expect } from "vitest";
 import { completedMessage } from "../lib/completion";
@@ -16,13 +15,13 @@ describe("completedMessage", () => {
     );
   });
 
-  it("NAMES the single task it just planned", () => {
+  it("NAMES the single task it freed", () => {
     expect(
       completedMessage(
         { recurrence: null },
         { unblocked: [{ id: "a", title: "Send the invoice" }] }
       )
-    ).toBe('Completed · unblocked "Send the invoice", planned for today');
+    ).toBe('Completed · "Send the invoice" is now unblocked');
   });
 
   it("counts rather than listing, past one: a toast is not a list", () => {
@@ -37,7 +36,7 @@ describe("completedMessage", () => {
           ],
         }
       )
-    ).toBe("Completed · unblocked 3 tasks, planned for today");
+    ).toBe("Completed · 3 tasks are now unblocked");
   });
 
   it("stacks with the recurring wording rather than replacing it", () => {
@@ -47,7 +46,7 @@ describe("completedMessage", () => {
         { unblocked: [{ id: "a", title: "A" }] }
       )
     ).toBe(
-      'Done for today · repeats tomorrow morning · unblocked "A", planned for today'
+      'Done for today · repeats tomorrow morning · "A" is now unblocked'
     );
   });
 

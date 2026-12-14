@@ -34,6 +34,7 @@ export async function sendMorningBrief(env: Bindings): Promise<void> {
        FROM tasks
        WHERE user_id = ?
          AND status != 'done'
+         AND parked_at IS NULL
          AND due_date IS NOT NULL
          AND due_date <= ?
        ORDER BY due_time NULLS LAST, priority`

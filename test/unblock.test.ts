@@ -1,20 +1,14 @@
-// When the last blocker is ticked off, the task it was holding gets planned.
+// When the last blocker is ticked off, the tasks it was holding are NAMED.
 //
-// Her problem: "those that are blocked, I always have to open the blocked tasks,
-// read them, see when they are due, and then give an estimated date". Her first
-// idea was to derive the date from the BLOCKER'S DUE DATE, and she doubted it
-// herself. Rightly: a blocker due the 1st might be done on the 25th or the 8th,
-// so that date is a forecast that looks identical to a decision, and nothing
-// tells you when it goes stale.
-//
-// This derives from the completion instead, which already happened and so cannot
-// be wrong. These tests pin the narrowness, because an automatic write to her
-// data is only acceptable while it stays narrow and announced.
+// They used to be planned for today automatically, which filled Today with tasks
+// nobody had chosen. The app's toast now offers that and the connector asks, so
+// the finder must never write. These tests pin both halves: who is named, and
+// that nothing on them changed.
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { join } from "node:path";
 import { freshDb, type TestD1, type Db } from "./d1-adapter";
-import { planNewlyUnblocked } from "../src/worker/lib/unblock";
+import { findNewlyUnblocked } from "../src/worker/lib/unblock";
 
 const MIGRATIONS = join(__dirname, "..", "migrations");
 const USER = "user-a";
@@ -80,10 +74,10 @@ const plannedOf = (id: string) =>
   ).planned_date;
 
 const run = (completed: string) =>
-  planNewlyUnblocked(d1 as any, USER, completed, TODAY);
+  findNewlyUnblocked(d1 as any, USER, completed, TODAY);
 
-describe("planNewlyUnblocked", () => {
-  it("plans the waiting task for today, and names it back", async () => {
+describe("findNewlyUnblocked", () => {
+  it("names the waiting task, and leaves its plan alone", async () => {
     task("blocker");
     task("waiter");
     blocks("blocker", "waiter");
@@ -91,7 +85,7 @@ describe("planNewlyUnblocked", () => {
 
     const freed = await run("blocker");
     expect(freed.map((t) => t.id)).toEqual(["waiter"]);
-    expect(plannedOf("waiter")).toBe(TODAY);
+    expect(plannedOf("waiter")).toBeNull();
   });
 
   it("does NOTHING while another blocker is still open", async () => {
@@ -118,7 +112,7 @@ describe("planNewlyUnblocked", () => {
 
     const freed = await run("b2");
     expect(freed.map((t) => t.id)).toEqual(["waiter"]);
-    expect(plannedOf("waiter")).toBe(TODAY);
+    expect(plannedOf("waiter")).toBeNull();
   });
 
   it("never overwrites a plan she already made", async () => {
@@ -163,7 +157,17 @@ describe("planNewlyUnblocked", () => {
     await expect(run("blocker")).resolves.toEqual([]);
   });
 
-  it("never invents a DUE date, only a plan", async () => {
+  it("never names a parked task: it was set aside on purpose", async () => {
+    task("blocker");
+    task("parked");
+    raw.prepare("UPDATE tasks SET parked_at = '2026-08-01T00:00:00.000Z' WHERE id = 'parked'").run();
+    blocks("blocker", "parked");
+    done("blocker");
+
+    await expect(run("blocker")).resolves.toEqual([]);
+  });
+
+  it("never touches a DUE date", async () => {
     task("blocker");
     task("waiter");
     blocks("blocker", "waiter");

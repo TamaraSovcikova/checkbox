@@ -76,20 +76,28 @@ list_tasks view "focus".
 (`todayFor`) on the server and `todayStr()` in client/lib/utils. Never add a
 new copy of a "today in <zone>" helper; the Brussels copies were fifteen.
 
-Parked tasks (`parked_at` not null) leave EVERY list: the five views in
-routes/views, the list endpoint, saved-filter defaults, and the connector's own
-copies of the view SQL in routes/mcp. Reachable by id, search and `/parked`.
+Parked tasks (`parked_at` not null) leave EVERY list. Reachable by id, search and
+`/parked`. Each has a look-again day (`park_review_on`, 30 days by default,
+`shared/park`); from that day the weekly review page and the connector's
+`daily_brief` and `weekly_review` list it by name.
+
+A child card (`parent_task_id`) is a full task: it shows in every view on its own
+merits and carries `parent` / `children` refs. Never filter children out of a
+list (22 of them went past due unseen that way). Deleting a parent detaches its
+children first, because the foreign key cascades.
+
+Connector tools run the app's own routes (`worker/lib/connector-tools`,
+`makeAppCall`) rather than their own SQL. A new route needs a tool or a stated
+reason in `test/connector-routes.test.ts`, which fails otherwise.
 
 A task RENDERS as its due steps whenever it has one due or overdue
 (`isSubtaskLed`), not only when the step is its sole claim on today. Two separate
 questions: what CARRIES a task into Today stays strictly same-day, what a row
 LOOKS like does not. The parent keeps its own complete circle on its own line.
 
-Completing a task PLANS whatever it just unblocked, for today, and names them in
-the toast (`worker/lib/unblock`). Derived from the completion rather than from
-the blocker's due date, deliberately: a due date is a forecast, and a derived
-date that silently goes stale is worse than no date. See SESSION_LOG chat #60
-before changing this.
+Completing a task NAMES whatever it just unblocked and writes nothing
+(`worker/lib/unblock`). The toast offers "Plan for today"; the connector asks.
+It used to plan them by itself and was changed on 2026-12-14 at her request.
 
 0/1 flag columns accept `1`, `true`, `"1"` or `"true"` on the wire and store 0/1
 (`flagOn` / `normalizeFlags` in shared/dates). Never compare `=== 1` against a
@@ -139,7 +147,8 @@ vault sync) · 0032 projects.starred · 0033 trackers.section · 0034 task_links
 (symmetric related-task links, both rows written per link) · 0035 date-shape
 triggers on tasks/subtasks/projects · 0036 tasks.whenever · 0037
 tasks.parked_at + park_reason · 0038 tasks.seq + the task_seq counter
-(short codes).
+(short codes) · 0039-0042 see the files · 0043 tasks.park_review_on + child-card
+indexes.
 
 A task carries TWO dates. `due_date` is when it is owed; `planned_date` is the day
 you mean to work on it, it shifts freely, and it is what "Add to Today" writes

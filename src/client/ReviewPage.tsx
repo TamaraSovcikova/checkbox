@@ -65,6 +65,21 @@ export function ReviewPage() {
                   . Still the right call?
                 </span>
               </Link>
+              {!!data.parked_to_review?.length && (
+                <ul className="mt-3 space-y-2 border-t border-border/60 pt-3">
+                  {data.parked_to_review.map((t) => (
+                    <li key={t.id} className="text-sm leading-snug">
+                      <Link to={`/task/${t.id}`} className="text-foreground hover:text-primary">
+                        {t.title}
+                      </Link>
+                      <span className="block text-xs text-subtle">
+                        Look again {dueLabel(t.review_on, todayStr())}
+                        {t.park_reason ? ` · ${t.park_reason}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </ReviewCard>
           )}
 

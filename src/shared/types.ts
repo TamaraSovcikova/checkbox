@@ -140,6 +140,9 @@ export interface Task {
   // What would restart it ("reopens only if the author path is ruled an income
   // path"). See migration 0037: the reason is the feature.
   park_reason: string | null;
+  // The day to look at a parked task again. Null on rows parked before migration
+  // 0043, which count 30 days from parked_at (shared/park).
+  park_review_on?: string | null;
   planned_date: string | null; // YYYY-MM-DD; "I intend to work on this today" (not a deadline)
   scheduled_start: string | null;
   scheduled_end: string | null;
@@ -171,6 +174,8 @@ export interface Task {
   // Related tasks: symmetric, non-blocking, no bearing on order or readiness.
   // Both sides of a link carry the other, so this list is the whole answer.
   related?: TaskRef[];
+  children?: TaskRef[]; // cards under this one; full tasks of their own
+  parent?: TaskRef | null; // the card this one sits under
 }
 
 // Lightweight task reference for dependency lists.
@@ -545,6 +550,8 @@ export interface WeeklyReview {
   completed_tasks: TaskRef[];
   slipped_tasks: (TaskRef & { due_date: string | null })[];
   upcoming_tasks: (TaskRef & { due_date: string | null })[];
+  // Parked tasks whose look-again day has come.
+  parked_to_review?: { id: string; title: string; park_reason: string | null; review_on: string }[];
   by_area: { area: string; completed: number }[];
 }
 

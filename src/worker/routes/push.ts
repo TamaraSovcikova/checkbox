@@ -102,7 +102,7 @@ push.get("/brief-data", async (c) => {
 
   const { results } = await c.env.DB.prepare(
     `SELECT priority, due_date FROM tasks
-     WHERE user_id = ? AND status != 'done'
+     WHERE user_id = ? AND status != 'done' AND parked_at IS NULL
        AND due_date IS NOT NULL AND due_date <= ?`
   )
     .bind(userId, today)

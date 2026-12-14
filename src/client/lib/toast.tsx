@@ -13,15 +13,20 @@ import {
 // target for Cmd/Ctrl-Z, so the most recent undoable action is one keystroke
 // away. Toasts auto-dismiss after `DURATION`.
 const DURATION = 6000;
+// Longer when it asks something, so there is time to read it and answer.
+const ACTION_DURATION = 10000;
+
+export type ToastAction = { label: string; run: () => void };
 
 type Toast = {
   id: number;
   message: string;
   undo?: () => void;
+  action?: ToastAction;
 };
 
 type ToastApi = {
-  toast: (message: string, undo?: () => void) => void;
+  toast: (message: string, undo?: () => void, action?: ToastAction) => void;
 };
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -45,12 +50,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toast = useCallback(
-    (message: string, undo?: () => void) => {
+    (message: string, undo?: () => void, action?: ToastAction) => {
       const id = ++seq.current;
-      setToasts((ts) => [...ts, { id, message, undo }]);
+      setToasts((ts) => [...ts, { id, message, undo, action }]);
       timers.current.set(
         id,
-        setTimeout(() => dismiss(id), DURATION)
+        setTimeout(() => dismiss(id), action ? ACTION_DURATION : DURATION)
       );
     },
     [dismiss]
@@ -99,6 +104,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             className="pointer-events-auto flex items-center gap-3 rounded-lg border border-border bg-surface-2 px-4 py-2.5 text-sm text-foreground shadow-lg"
           >
             <span>{t.message}</span>
+            {t.action && (
+              <button
+                onClick={() => {
+                  t.action?.run();
+                  dismiss(t.id);
+                }}
+                className="shrink-0 font-medium text-primary hover:text-primary-hover"
+              >
+                {t.action.label}
+              </button>
+            )}
             {t.undo && (
               <button
                 onClick={() => runUndo(t)}

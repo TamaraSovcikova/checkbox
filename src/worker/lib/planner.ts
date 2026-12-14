@@ -90,7 +90,7 @@ export async function computeDayPlan(
   const { results: taskRows } = await env.DB.prepare(
     `SELECT id, title, priority, due_time, time_estimate_min, scheduled_start, scheduled_end
        FROM tasks
-      WHERE user_id = ? AND status != 'done' AND parent_task_id IS NULL
+      WHERE user_id = ? AND status != 'done' AND parked_at IS NULL
         AND due_date IS NOT NULL AND due_date <= ?
         AND (snoozed_until IS NULL OR snoozed_until <= ?)
       ORDER BY priority, due_time`

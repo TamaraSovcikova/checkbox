@@ -126,8 +126,8 @@ export const api = {
       ok: boolean;
       recurred: boolean;
       due_date?: string;
-      // Tasks this completion just made workable, planned for today by the
-      // server. Named in the toast; see lib/completion.
+      // Tasks this completion just made workable. The toast offers to plan them
+      // for today; see lib/completion.
       unblocked?: { id: string; title: string }[];
     }>("POST", `/api/tasks/${id}/complete?done=${done ? 1 : 0}`),
   skipOccurrence: (id: string) =>

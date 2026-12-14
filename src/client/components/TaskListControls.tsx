@@ -16,7 +16,7 @@ import { api } from "../lib/api";
 import { useTaskInvalidate, useAreas, useProjects, useFocus } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { useCompleteGuard } from "../lib/use-complete-guard";
-import { completedMessage } from "../lib/completion";
+import { useCompletedToast } from "../lib/completion";
 import {
   CheckIcon,
   TrashIcon,
@@ -90,6 +90,7 @@ export function useTaskSelection(
 ): TaskControls {
   const invalidate = useTaskInvalidate();
   const { toast } = useToast();
+  const completedToast = useCompletedToast();
   const { guard, guardMany, dialog } = useCompleteGuard();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   // -1 = no keyboard cursor yet, so nothing looks "selected" on load. The first
@@ -333,7 +334,7 @@ export function useTaskSelection(
             guard(cur, () =>
               api.completeTask(cur.id, true).then((res) => {
                 invalidate();
-                toast(completedMessage(cur, res), () => {
+                completedToast(cur, res, () => {
                   api.completeTask(cur.id, false).then(invalidate);
                 });
               })

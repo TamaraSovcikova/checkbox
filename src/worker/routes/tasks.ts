@@ -14,7 +14,9 @@ import {
   flagOn,
   DATES_THAT_UNFLAG,
 } from "../../shared/dates";
-import { planNewlyUnblocked } from "../lib/unblock";
+import { findNewlyUnblocked } from "../lib/unblock";
+import { parentProblem, detachChildren } from "../lib/parent";
+import { applyParkRule } from "../../shared/park";
 import { parseTaskCode, looksLikeIdPrefix } from "../../shared/taskCode";
 import { todayFor } from "../lib/tz";
 
@@ -45,6 +47,11 @@ const WRITABLE = [
   "whenever",
   "parked_at",
   "park_reason",
+  "park_review_on",
+  "parent_task_id",
+  "gmail_thread_id",
+  "gmail_message_id",
+  "gmail_permalink",
   "gcal_hidden",
   "checkpoint_days",
   "checkpoint_next",
@@ -75,7 +82,8 @@ async function ownsTask(
 async function badRefs(
   db: D1Database,
   userId: string,
-  b: Record<string, unknown>
+  b: Record<string, unknown>,
+  taskId: string | null = null
 ): Promise<string | null> {
   if (b.area_id) {
     const a = await db
@@ -91,14 +99,14 @@ async function badRefs(
       .first();
     if (!p) return "project_id not found";
   }
-  return null;
+  return parentProblem(db, userId, taskId, b.parent_task_id);
 }
 
 // LIST with filters: ?project_id= &area_id= &status= &backlog=1 &ids=a,b,c
 tasks.get("/", async (c) => {
   const userId = await getUserId(c);
   const q = c.req.query();
-  let sql = "SELECT * FROM tasks WHERE user_id = ? AND parent_task_id IS NULL";
+  let sql = "SELECT * FROM tasks WHERE user_id = ?";
   const binds: unknown[] = [userId];
 
   // ?ids= asks for specific tasks and answers with them whatever their status:
@@ -173,7 +181,7 @@ tasks.get("/search", async (c) => {
   const idPrefix = looksLikeIdPrefix(q) ? `${q.toLowerCase()}%` : null;
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM tasks
-       WHERE user_id = ? AND parent_task_id IS NULL
+       WHERE user_id = ?
          AND (
            seq = ?
            OR (? IS NOT NULL AND id LIKE ?)
@@ -260,6 +268,7 @@ tasks.post("/", async (c) => {
   Object.assign(b, dated.value);
   Object.assign(b, normalizeFlags(b));
   Object.assign(b, applyWheneverRule(b).body);
+  if ("parked_at" in b) Object.assign(b, applyParkRule(b, await todayFor(c.env.DB, userId)));
   // A task in a project belongs to that project's area, whatever the caller said.
   await enforceProjectArea(c.env.DB, userId, b);
   const id = uuid();
@@ -295,7 +304,7 @@ tasks.patch("/:id", async (c) => {
   if (!(await ownsTask(c.env.DB, userId, id)))
     return c.json({ error: "not found" }, 404);
   const b = await c.req.json<Record<string, unknown>>();
-  const refErr = await badRefs(c.env.DB, userId, b);
+  const refErr = await badRefs(c.env.DB, userId, b, id);
   if (refErr) return c.json({ error: refErr }, 400);
   const dated = checkDateFields(b);
   if (!dated.ok) return c.json({ error: dated.error }, 400);
@@ -303,6 +312,7 @@ tasks.patch("/:id", async (c) => {
   // A task marked "whenever" holds no dates: the flag means "no deadline, ever",
   // and a task that is both whenever and due Tuesday is not saying anything.
   Object.assign(b, normalizeFlags(b));
+  if ("parked_at" in b) Object.assign(b, applyParkRule(b, await todayFor(c.env.DB, userId)));
   if (flagOn(b.whenever) || DATES_THAT_UNFLAG.some((f) => f in b)) {
     const cur = await c.env.DB.prepare(
       "SELECT due_date, due_time, planned_date, whenever FROM tasks WHERE id = ? AND user_id = ?"
@@ -440,15 +450,10 @@ tasks.post("/:id/complete", async (c) => {
     c.executionCtx?.waitUntil(pushTaskToGcal(c.env, id, userId).catch(console.error));
   }
 
-  // Anything this task was holding up is now workable, so it gets today's plan
-  // and the caller is told which, by name. Reported rather than silent: an
-  // automatic write you cannot see is how a tool stops being predictable.
-  //
-  // Only on completion. Re-opening deliberately does NOT unplan them: by then
-  // she may have acted on the plan, and taking a date back off a task she has
-  // started is a worse surprise than leaving one that is briefly optimistic.
+  // Whatever this task was holding up is now workable. Named, never planned: the
+  // caller offers it for today and the user decides (lib/unblock).
   const unblocked = done
-    ? await planNewlyUnblocked(c.env.DB, userId, id, (await todayFor(c.env.DB, userId)))
+    ? await findNewlyUnblocked(c.env.DB, userId, id, (await todayFor(c.env.DB, userId)))
     : [];
 
   return c.json({ ok: true, recurred: false, unblocked });
@@ -548,9 +553,10 @@ tasks.delete("/:id", async (c) => {
   )
     .bind(id, userId)
     .first<{ gcal_event_id: string | null; gcal_calendar_id: string | null }>();
-  await c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?")
-    .bind(id, userId)
-    .run();
+  await c.env.DB.batch([
+    detachChildren(c.env.DB, userId, id),
+    c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?").bind(id, userId),
+  ]);
   if (linked?.gcal_event_id) {
     c.executionCtx?.waitUntil(
       deleteTaskGcalEvent(
@@ -573,11 +579,14 @@ tasks.post("/restore", async (c) => {
   const id = snap.id as string;
   if (!id) return c.json({ error: "id required" }, 400);
 
-  const refErr = await badRefs(c.env.DB, userId, snap);
-  if (refErr) {
-    // area/project may have been deleted since; drop the dangling refs.
+  // The area, project or parent may have been deleted since: drop each dangling
+  // ref, one per pass, rather than only the first.
+  for (let pass = 0; pass < 3; pass++) {
+    const refErr = await badRefs(c.env.DB, userId, snap, id);
+    if (!refErr) break;
     if (refErr.startsWith("area")) snap.area_id = null;
-    if (refErr.startsWith("project")) snap.project_id = null;
+    else if (refErr.startsWith("project")) snap.project_id = null;
+    else snap.parent_task_id = null;
   }
 
   // A snapshot is client data like any other, so it goes through the same date
@@ -681,6 +690,15 @@ tasks.post("/restore", async (c) => {
       );
       await c.env.DB.batch([li.bind(id, r.id), li.bind(r.id, id)]);
     }
+  }
+  // The delete detached its child cards. Take back the ones nobody has moved.
+  for (const k of (snap.children as { id: string }[] | undefined) ?? []) {
+    if (k?.id && !(await parentProblem(c.env.DB, userId, k.id, id)))
+      await c.env.DB.prepare(
+        "UPDATE tasks SET parent_task_id = ? WHERE id = ? AND user_id = ? AND parent_task_id IS NULL"
+      )
+        .bind(id, k.id, userId)
+        .run();
   }
 
   const row = await c.env.DB.prepare("SELECT * FROM tasks WHERE id = ? AND user_id = ?")

@@ -152,7 +152,7 @@ export async function runFilterQuery(
 ): Promise<Record<string, unknown>[]> {
   let sql = "SELECT t.* FROM tasks t";
   const binds: unknown[] = [userId];
-  const where = ["t.user_id = ?", "t.parent_task_id IS NULL"];
+  const where = ["t.user_id = ?"];
 
   if (query.label) {
     sql +=

@@ -95,6 +95,7 @@ export const DATE_FIELDS = [
   "waiting_expected",
   "checkpoint_next",
   "recurrence_until",
+  "park_review_on",
   // Projects, not tasks, but the name means the same thing and the project page
   // formats it the same way, so it can blank a page the same way.
   "start_date",

@@ -32,7 +32,7 @@ import {
   ChevronDownIcon,
 } from "../lib/icons";
 import { useTaskHover } from "./TaskHoverCard";
-import { completedMessage } from "../lib/completion";
+import { useCompletedToast } from "../lib/completion";
 import { useFocusTask, FOCUS_RING } from "../lib/use-focus-task";
 import { type RowSelection, SelectMark, SELECTED_STYLE } from "./TaskListControls";
 import { FocusToggle } from "./FocusBlock";
@@ -60,6 +60,7 @@ export function TaskRow({
   const { guard, dialog } = useCompleteGuard();
   const update = useUpdateTask();
   const { toast } = useToast();
+  const completedToast = useCompletedToast();
   // Where the task lives, for the wrapper's tint + accent bar. Resolved through
   // the project when the task carries no area of its own, so a row can never
   // render as area-less beside an identical tinted one.
@@ -137,7 +138,7 @@ export function TaskRow({
   async function runComplete() {
     const res = await complete.mutateAsync({ id: task.id, done: !done });
     if (done) return; // was un-completing
-    toast(completedMessage(task, res), () =>
+    completedToast(task, res, () =>
       complete.mutate({ id: task.id, done: false })
     );
   }

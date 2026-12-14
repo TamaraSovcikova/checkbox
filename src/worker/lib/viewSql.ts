@@ -31,7 +31,7 @@ export const isTaskView = (v: unknown): v is TaskView =>
 // until its day arrives. Appended to each active view's WHERE clause.
 const NOT_SNOOZED = "AND (snoozed_until IS NULL OR snoozed_until <= ?)";
 
-const OPEN = "user_id = ? AND status != 'done' AND parent_task_id IS NULL";
+const OPEN = "user_id = ? AND status != 'done'";
 
 export function viewQuery(
   view: TaskView,
@@ -192,7 +192,7 @@ export function viewQuery(
 
     case "logbook":
       return {
-        sql: `SELECT * FROM tasks WHERE user_id = ? AND status = 'done' AND parent_task_id IS NULL
+        sql: `SELECT * FROM tasks WHERE user_id = ? AND status = 'done'
               ORDER BY completed_at DESC LIMIT 200`,
         binds: [userId],
       };
@@ -202,7 +202,7 @@ export function viewQuery(
     // restore. Naturally empties at midnight since it keys off today's date.
     case "completed-today":
       return {
-        sql: `SELECT * FROM tasks WHERE user_id = ? AND status = 'done' AND parent_task_id IS NULL
+        sql: `SELECT * FROM tasks WHERE user_id = ? AND status = 'done'
                 AND completed_at >= ? AND completed_at < ?
               ORDER BY completed_at DESC`,
         // A range rather than substr(completed_at, 1, 10) = today: same rows,

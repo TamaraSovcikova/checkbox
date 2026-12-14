@@ -20,7 +20,8 @@ import { safeFormat, safeParse } from "../lib/safe-date";
 import { earliestStartAfterBlockers } from "../lib/blocked";
 import { parkedAgo } from "../lib/due";
 import { taskCode } from "../../shared/taskCode";
-import { completedMessage } from "../lib/completion";
+import { parkReviewDay } from "../../shared/park";
+import { useCompletedToast } from "../lib/completion";
 import { parseDatePhrase, parseCapture } from "../lib/nlp";
 import { PRIORITY_VAR, shouldPill } from "../lib/colors";
 import { useCompleteGuard } from "../lib/use-complete-guard";
@@ -524,6 +525,7 @@ export function TaskSheet({
   const snooze = useSnoozeTask();
   const invalidate = useTaskInvalidate();
   const { toast } = useToast();
+  const completedToast = useCompletedToast();
   const { data: areas = [] } = useAreas();
   const { data: projects = [] } = useProjects();
   // Read here (not only inside AttachmentList) so the Task tab can say "2 files"
@@ -746,7 +748,7 @@ export function TaskSheet({
     guard(task, async () => {
       const res = await complete.mutateAsync({ id: task.id, done: !wasDone });
       if (wasDone) return;
-      toast(completedMessage(task, res), () =>
+      completedToast(task, res, () =>
         complete.mutate({ id: task.id, done: false })
       );
     });
@@ -1650,6 +1652,15 @@ export function TaskSheet({
                       Un-park
                     </button>
                   </div>
+                  <label className="flex items-center justify-between gap-2 text-xs text-muted">
+                    Look again on
+                    <input
+                      type="date"
+                      value={parkReviewDay(task) ?? ""}
+                      onChange={(e) => e.target.value && save({ park_review_on: e.target.value })}
+                      className="rounded-md border border-input bg-surface px-2 py-1 text-xs text-foreground outline-none focus:border-primary"
+                    />
+                  </label>
                   <textarea
                     value={parkReason}
                     onChange={(e) => setParkReason(e.target.value)}
@@ -1665,7 +1676,7 @@ export function TaskSheet({
               ) : (
                 <button
                   type="button"
-                  title="Set this aside indefinitely. It leaves every list and only appears in Parked, until you bring it back."
+                  title="Set this aside indefinitely. It leaves every list, and the weekly review brings it up again in 30 days."
                   onClick={() => save({ parked_at: new Date().toISOString() })}
                   className="inline-flex w-fit items-center gap-1.5 rounded-md border border-dashed border-input px-2.5 py-1.5 text-sm font-medium text-muted transition-colors hover:border-primary/50 hover:bg-surface-2"
                 >

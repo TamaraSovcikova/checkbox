@@ -16,17 +16,14 @@ import { generateDayPlan } from "../lib/planner";
 import { extractNoteTasks } from "../../shared/notes";
 import { insertCandidates, type CandidateInput } from "./notes";
 import { upsertMailCandidate, type MailCandidateInput } from "./mail";
-import { nextDueDate } from "../../shared/recurrence";
 import { startCheckpointBody } from "../../shared/checkpoint";
 import {
   checkDateFields,
-  applyWheneverRule,
-  applyDateClearsWhenever,
-  normalizeFlags,
   flagOn,
-  DATES_THAT_UNFLAG,
+  WHENEVER_CLEARS,
 } from "../../shared/dates";
-import { planNewlyUnblocked } from "../lib/unblock";
+import { CONNECTOR_TOOLS, makeAppCall, problem, type AppCall } from "../lib/connector-tools";
+import { PARKED_DUE_SQL } from "../../shared/park";
 import { runFilterQuery } from "./filters";
 import {
   taskCode,
@@ -35,8 +32,7 @@ import {
   looksLikeIdPrefix,
 } from "../../shared/taskCode";
 import { parseVaultLine, renderVaultLine, pullDecision } from "../../shared/vault";
-import { pushTaskToGcal, deleteTaskGcalEvent } from "../lib/sync";
-import { enforceProjectArea } from "../lib/section";
+import { pushTaskToGcal } from "../lib/sync";
 import { todayFor, userTz } from "../lib/tz";
 import { daysBetweenIso, localDayOf, todayIn } from "../../shared/tz";
 import { setFocus } from "../lib/focus";
@@ -112,91 +108,108 @@ async function ownsTask(
   return !!r;
 }
 
-// Upsert labels by name (creating any that don't exist) and attach them to a task.
-// replace=true clears the task's current labels first, so update_task's label_names
-// sets the exact set rather than appending. Shared by create_task and update_task.
-async function syncLabels(
-  db: D1Database,
-  userId: string,
-  taskId: string,
-  names: unknown[],
-  replace: boolean
-): Promise<void> {
-  if (replace) {
-    await db.prepare("DELETE FROM task_labels WHERE task_id = ?").bind(taskId).run();
-  }
-  for (const raw of names) {
-    const name = String(raw).trim();
-    if (!name) continue;
-    let lbl = await db
-      .prepare("SELECT id FROM labels WHERE user_id = ? AND name = ?")
-      .bind(userId, name)
-      .first<{ id: string }>();
-    if (!lbl) {
-      const lid = uuid();
-      await db
-        .prepare("INSERT INTO labels (id, user_id, name) VALUES (?, ?, ?)")
-        .bind(lid, userId, name)
-        .run();
-      lbl = { id: lid };
-    }
-    await db
-      .prepare("INSERT OR IGNORE INTO task_labels (task_id, label_id) VALUES (?, ?)")
-      .bind(taskId, lbl.id)
-      .run();
-  }
-}
-
-// Columns create_task / update_task may write directly (labels + id are handled
-// separately). Shared so both paths accept the exact same field set.
-const TASK_WRITABLE = [
-  "title", "notes", "priority", "due_date", "due_time",
-  "time_estimate_min", "scheduled_start", "scheduled_end",
-  "area_id", "project_id", "parent_task_id", "section_id", "board_column",
-  "status", "recurrence", "recurrence_mode", "planned_date",
-  "gmail_thread_id", "gmail_message_id", "gmail_permalink",
-  "optional", "whenever",
-  // Everything the task sheet can set and the connector could not. The gap was
-  // invisible from inside a chat: an agent asked to "mark this as waiting on
-  // Maxime" had no field for it and would silently do something else instead.
-  // Dates here are gated by checkDateFields above the switch, like every other
-  // date the connector takes.
-  "snoozed_until", "blocked_until", "waiting_on", "waiting_expected",
-  "recurrence_until", "recurrence_count",
-  "parked_at", "park_reason",
-] as const;
-
-// Insert one task from a create-shaped args object and attach any label_names.
-// Returns the new id. Shared by create_task and create_tasks.
-async function createOneTask(
-  db: D1Database,
-  userId: string,
-  args: Record<string, unknown>
-): Promise<string> {
-  const id = uuid();
-  // One place, so create_task and create_tasks cannot disagree about it.
-  args = applyWheneverRule(normalizeFlags(args)).body;
-  // This is where the drift came from: it inserts exactly the fields it is
-  // handed, and naming a project without an area is the natural thing to do over
-  // MCP ("put it in Brussels: Social & Network"). 53 tasks arrived that way and
-  // rendered untinted next to identical tinted ones. See lib/section.ts.
-  await enforceProjectArea(db, userId, args);
-  const present = TASK_WRITABLE.filter((f) => f in args);
-  const cols = ["id", "user_id", ...present];
-  const vals = [id, userId, ...present.map((f) => args[f])];
-  await db
-    .prepare(`INSERT INTO tasks (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
-    .bind(...vals)
-    .run();
-  if (Array.isArray(args.label_names)) {
-    await syncLabels(db, userId, id, args.label_names as unknown[], false);
-  }
-  return id;
-}
-
 // ── Tool definitions ───────────────────────────────────────────────────────────
 
-const TOOLS = [
+// Every field a task takes, for create_task, create_tasks and update_task alike.
+// They were hand-kept lists, and update_task's had lost `whenever` and
+// `optional`: the handler accepted both, but an agent only passes what a schema
+// shows it. A clearable field must list null in its type (see shared/dates).
+export const TASK_FIELDS = {
+  title: { type: "string" },
+  notes: { type: ["string", "null"] },
+  priority: { type: "number", enum: [1, 2, 3, 4], description: "1=urgent 2=this week 3=flexible 4=backlog" },
+  status: { type: "string", enum: ["todo", "doing", "done"] },
+  due_date: { type: ["string", "null"], description: "YYYY-MM-DD: the deadline." },
+  due_time: { type: ["string", "null"], description: "HH:MM" },
+  planned_date: {
+    type: ["string", "null"],
+    description:
+      "YYYY-MM-DD: the day the user means to work on it. Today's date puts the task in Today (this is 'add to Today'); it does NOT change the deadline.",
+  },
+  scheduled_start: { type: ["string", "null"], description: "ISO datetime: start of a calendar time-block." },
+  scheduled_end: { type: ["string", "null"] },
+  time_estimate_min: { type: ["number", "null"] },
+  whenever: {
+    type: "number",
+    enum: [0, 1],
+    description:
+      "1 = 'whenever I have the chance': it will never carry a date (a hobby goal, an article to read). It leaves the dated views and lives in the Whenever list. Setting it clears the task's dates; setting a date later clears it.",
+  },
+  optional: {
+    type: "number",
+    enum: [0, 1],
+    description: "1 = a nice-to-have rather than a commitment.",
+  },
+  snoozed_until: {
+    type: ["string", "null"],
+    description: "YYYY-MM-DD, or null to un-snooze. Hidden from every active view until that day, then back untouched.",
+  },
+  blocked_until: {
+    type: ["string", "null"],
+    description: "YYYY-MM-DD. Cannot be started before this day. Unlike snooze the task stays visible, marked blocked.",
+  },
+  waiting_on: {
+    type: ["string", "null"],
+    description:
+      "Free text: an EXTERNAL thing this waits on ('the card arrives'). To wait on another task use set_task_dependency.",
+  },
+  waiting_expected: {
+    type: ["string", "null"],
+    description: "YYYY-MM-DD: when the waiting_on thing is expected. After it the task shows a nudge to chase.",
+  },
+  parked_at: {
+    type: ["string", "null"],
+    description:
+      "ISO timestamp (now) to park, or null to un-park. Parking sets work aside pending some change: it leaves every list until its look-again day. Not for a short deferral (snoozed_until) or a wish (whenever).",
+  },
+  park_reason: {
+    type: ["string", "null"],
+    description: "One line: what would restart this. Always set it alongside parked_at.",
+  },
+  park_review_on: {
+    type: ["string", "null"],
+    description: "YYYY-MM-DD: the day to look at a parked task again. 30 days from parking if not given.",
+  },
+  area_id: { type: ["string", "null"] },
+  project_id: { type: ["string", "null"], description: "A task in a project takes that project's area." },
+  parent_task_id: {
+    type: ["string", "null"],
+    description: "The task this one sits under. It stays a full task and shows in every list on its own.",
+  },
+  section_id: { type: ["string", "null"], description: "Section within a project" },
+  board_column: {
+    type: ["string", "null"],
+    description: "Kanban column name (must match one of the project's board_columns)",
+  },
+  recurrence: {
+    type: ["string", "null"],
+    description:
+      "daily | weekdays | weekly | monthly | yearly | weekly:<mon,tue,...> | every:<N>:day|week|month|year. Null stops it repeating.",
+  },
+  recurrence_mode: {
+    type: "string",
+    enum: ["fixed", "after_completion"],
+    description: "fixed = advance from the due date; after_completion = from the completion day. Default fixed.",
+  },
+  recurrence_until: {
+    type: ["string", "null"],
+    description: "YYYY-MM-DD: the last day an occurrence may land on. Not together with recurrence_count.",
+  },
+  recurrence_count: {
+    type: ["number", "null"],
+    description: "Occurrences REMAINING. Not together with recurrence_until.",
+  },
+  label_names: {
+    type: "array",
+    items: { type: "string" },
+    description: "Label names (created if missing). This is the task's whole set.",
+  },
+  gmail_thread_id: { type: ["string", "null"], description: "If it came from an email: the Gmail thread id." },
+  gmail_message_id: { type: ["string", "null"] },
+  gmail_permalink: { type: ["string", "null"], description: "Link to the Gmail thread." },
+};
+
+export const TOOLS = [
   {
     name: "list_tasks",
     description:
@@ -216,6 +229,7 @@ const TOOLS = [
             "parked",
             "snoozed",
             "focus",
+            "completed-today",
           ],
           description:
             "Smart view filter. `whenever` is the no-deadline-ever pool (hobby goals, things to read): browse it when there is spare time, never schedule from it.",
@@ -233,169 +247,25 @@ const TOOLS = [
   {
     name: "create_task",
     description:
-      "Create a new task. title is required. priority: 1=urgent 2=this-week 3=flexible 4=backlog. " +
-      "For a recurring task set `recurrence` (e.g. 'daily', 'weekly:mon,wed', 'monthly', 'every:3:week'); " +
-      "completing it rolls the due date forward instead of finishing it. To create a subtask card, pass parent_task_id " +
-      "(note: this is different from the lightweight checklist items managed by create_subtask).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string" },
-        notes: { type: "string" },
-        priority: { type: "number", enum: [1, 2, 3, 4] },
-        due_date: { type: ["string", "null"], description: "YYYY-MM-DD, or null" },
-        due_time: { type: ["string", "null"], description: "HH:MM, or null" },
-        planned_date: {
-          type: "string",
-          description:
-            "YYYY-MM-DD, or null. 'I intend to work on this on this day.' Set to today's date to put the task in the Today view (this is how you 'add to Today'); it does NOT change the deadline.",
-        },
-        scheduled_start: {
-          type: "string",
-          description: "ISO datetime for time-block start",
-        },
-        scheduled_end: { type: "string" },
-        time_estimate_min: { type: "number" },
-        area_id: { type: "string" },
-        project_id: { type: "string" },
-        parent_task_id: {
-          type: "string",
-          description: "Make this a child card of another task",
-        },
-        section_id: { type: "string", description: "Section within a project" },
-        board_column: {
-          type: "string",
-          description: "Kanban column name (must match one of the project's board_columns)",
-        },
-        recurrence: {
-          type: "string",
-          description:
-            "Recurrence spec: daily | weekdays | weekly | monthly | yearly | weekly:<mon,tue,...> | every:<N>:day|week|month|year",
-        },
-        whenever: {
-          type: "number",
-          enum: [0, 1],
-          description:
-            "1 = 'whenever I have the chance': something I mean to do that will never carry a date (a hobby goal, an article to read). It stays out of the dated views and lives in its own pool. Not the same as priority 4 (a commitment ranked last) or optional (something I might not do at all).",
-        },
-        optional: {
-          type: "number",
-          enum: [0, 1],
-          description: "1 = a nice-to-have rather than a commitment.",
-        },
-        recurrence_mode: {
-          type: "string",
-          enum: ["fixed", "after_completion"],
-          description:
-            "fixed = advance from the due date; after_completion = advance from the completion day. Default fixed.",
-        },
-        label_names: {
-          type: "array",
-          items: { type: "string" },
-          description: "Label names to attach (created if missing)",
-        },
-        gmail_thread_id: {
-          type: "string",
-          description:
-            "If this task came from an email, the Gmail thread id, so the task can link back to it.",
-        },
-        gmail_message_id: { type: "string" },
-        gmail_permalink: {
-          type: "string",
-          description: "Deep link to the Gmail thread (https://mail.google.com/...).",
-        },
-      },
-      required: ["title"],
-    },
+      "Create a new task. title is required. For a repeating task set `recurrence`; completing it crosses it out for the day and the next occurrence returns the following morning. " +
+      "parent_task_id files it under another task as a full task of its own (create_subtask makes a light checklist step instead).",
+    inputSchema: { type: "object", properties: TASK_FIELDS, required: ["title"] },
   },
   {
     name: "update_task",
     description:
-      "Update one or more fields of an existing task. Only the fields you pass change. " +
-      "label_names REPLACES the task's labels with exactly that set (pass [] to clear).",
+      "Update one or more fields of an existing task. Only the fields you pass change; pass null to clear one. " +
+      "`notes` replaces the whole note. label_names REPLACES the task's labels with exactly that set (pass [] to clear).",
     inputSchema: {
       type: "object",
-      properties: {
-        id: { type: "string" },
-        title: { type: "string" },
-        notes: { type: "string" },
-        priority: { type: "number", enum: [1, 2, 3, 4] },
-        due_date: { type: ["string", "null"], description: "YYYY-MM-DD, or null to clear" },
-        due_time: { type: ["string", "null"], description: "HH:MM, or null to clear" },
-        planned_date: {
-          type: ["string", "null"],
-          description:
-            "YYYY-MM-DD, or null to clear. 'I intend to work on this on this day.' Set to today's date to put the task in the Today view (this is how you 'add to Today'); it does NOT change the deadline.",
-        },
-        scheduled_start: { type: ["string", "null"] },
-        scheduled_end: { type: ["string", "null"] },
-        snoozed_until: {
-          type: ["string", "null"],
-          description:
-            "YYYY-MM-DD, or null to un-snooze. Hides the task from every active view until that day; it asks for nothing meanwhile and comes back untouched.",
-        },
-        blocked_until: {
-          type: ["string", "null"],
-          description:
-            "YYYY-MM-DD, or null. Cannot be started before this day. Unlike snooze the task stays visible, marked blocked.",
-        },
-        waiting_on: {
-          type: ["string", "null"],
-          description:
-            "Free text: an EXTERNAL thing this task waits on ('Revolut card arrives'). Not a block on another task, which is set_task_dependency. The task stays visible with a chip, and the chip turns into a chase nudge once waiting_expected passes.",
-        },
-        waiting_expected: {
-          type: ["string", "null"],
-          description: "YYYY-MM-DD, or null: when the waiting_on thing is expected.",
-        },
-        parked_at: {
-          type: ["string", "null"],
-          description:
-            "ISO timestamp, or null to un-park. PARKING sets a task aside deliberately and indefinitely: it leaves every list and nothing brings it back, so it is only seen in the Parked view. Use it for work that has been STOPPED pending some change, not for a short deferral (snoozed_until) and not for a wishlist item (whenever + optional). Set it to now to park.",
-        },
-        park_reason: {
-          type: ["string", "null"],
-          description:
-            "One line: what would restart this ('reopens only if the author path is ruled an income path'). Always set it alongside parked_at; a parked task with no reason is one you cannot judge later.",
-        },
-        recurrence_until: {
-          type: ["string", "null"],
-          description:
-            "YYYY-MM-DD, or null: the last day an occurrence may land on. Mutually exclusive with recurrence_count.",
-        },
-        recurrence_count: {
-          type: ["number", "null"],
-          description:
-            "Occurrences REMAINING, or null: the roll that reaches zero completes the series for real. Mutually exclusive with recurrence_until.",
-        },
-        time_estimate_min: { type: "number" },
-        area_id: { type: "string" },
-        project_id: { type: "string" },
-        parent_task_id: { type: "string" },
-        section_id: { type: "string" },
-        board_column: { type: "string" },
-        status: { type: "string", enum: ["todo", "doing", "done"] },
-        recurrence: {
-          type: "string",
-          description:
-            "Recurrence spec (see create_task). Pass an empty string to remove recurrence.",
-        },
-        recurrence_mode: {
-          type: "string",
-          enum: ["fixed", "after_completion"],
-        },
-        label_names: {
-          type: "array",
-          items: { type: "string" },
-          description: "Replaces the task's labels with exactly this set (created if missing).",
-        },
-      },
+      properties: { id: { type: "string" }, ...TASK_FIELDS },
       required: ["id"],
     },
   },
   {
     name: "complete_task",
-    description: "Mark a task done (or un-done with done=false).",
+    description:
+      "Mark a task done (or un-done with done=false). Names any task this unblocks and changes nothing on it: offer it for today, and set planned_date only if the user says yes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -407,7 +277,8 @@ const TOOLS = [
   },
   {
     name: "delete_task",
-    description: "Permanently delete a task.",
+    description:
+      "Permanently delete a task. Cards under it stay. Returns a snapshot that restore_task can undo it with.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -469,8 +340,8 @@ const TOOLS = [
   },
   {
     name: "list_areas",
-    description: "List all non-archived areas.",
-    inputSchema: { type: "object", properties: {} },
+    description: "List all areas. Archived ones only with include_archived.",
+    inputSchema: { type: "object", properties: { include_archived: { type: "boolean" } } },
   },
   {
     name: "list_projects",
@@ -718,7 +589,7 @@ const TOOLS = [
       properties: {
         tasks: {
           type: "array",
-          items: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+          items: { type: "object", properties: TASK_FIELDS, required: ["title"] },
           description: "Array of task objects (same shape as create_task input).",
         },
       },
@@ -740,14 +611,17 @@ const TOOLS = [
   },
   {
     name: "update_area",
-    description: "Update an area's name, color, or icon.",
+    description: "Update an area's name, color, icon, palette or banner, or bring an archived one back.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string" },
         name: { type: "string" },
-        color: { type: "string" },
-        icon: { type: "string" },
+        color: { type: ["string", "null"] },
+        icon: { type: ["string", "null"] },
+        palette: { type: ["string", "null"], description: "Colour theme key for the area's page." },
+        banner: { type: ["string", "null"], description: "https image URL, or null to remove it." },
+        archived: { type: "boolean", description: "false restores an archived area." },
       },
       required: ["id"],
     },
@@ -784,18 +658,19 @@ const TOOLS = [
   },
   {
     name: "update_project",
-    description: "Update a project's fields (name, area, description, goal, dates, board_columns, status).",
+    description: "Update a project's fields. status completed or archived closes it, active reopens it.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string" },
         name: { type: "string" },
-        area_id: { type: "string" },
-        description: { type: "string" },
-        goal: { type: "string" },
+        area_id: { type: ["string", "null"] },
+        description: { type: ["string", "null"] },
+        goal: { type: ["string", "null"] },
         status: { type: "string", enum: ["active", "completed", "archived"] },
         start_date: { type: ["string", "null"], description: "YYYY-MM-DD, or null to clear" },
         due_date: { type: ["string", "null"], description: "YYYY-MM-DD, or null to clear" },
+        starred: { type: "number", enum: [0, 1] },
         board_columns: { type: "array", items: { type: "string" } },
       },
       required: ["id"],
@@ -835,7 +710,7 @@ const TOOLS = [
   },
   {
     name: "update_subtask",
-    description: "Update a checklist subtask's title and/or done state.",
+    description: "Update a checklist step: title, done, its own due date or priority.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1139,8 +1014,6 @@ const TOOLS = [
 // boundary cannot make a day 23 or 25 hours long and round the wrong way.
 // Mirrors client/lib/cadence.ts daysBetween; keep the two in step.
 // Fields whose change means the Google Calendar event must be reconciled.
-const GCAL_FIELDS = ["scheduled_start", "scheduled_end", "due_date", "due_time", "title"];
-
 // Best-effort GCal reconcile after a task write. Awaited (MCP has no waitUntil)
 // but wrapped so a Google hiccup never fails the tool call. pushTaskToGcal now
 // also removes the event when a task is unscheduled.
@@ -1270,11 +1143,24 @@ const HOW_TO_TALK_ABOUT_TASKS = [
   "Tools that take a task id also accept a code, so you can act on what the user says: 'close CB-142' works without a lookup.",
 ].join("\n");
 
+// The connector says label_names, the app's routes say labelNames.
+const forApp = ({ label_names, ...rest }: Record<string, unknown>) =>
+  Array.isArray(label_names) ? { ...rest, labelNames: label_names.map(String) } : rest;
+
+// Tasks a completion just freed. Named, never planned (lib/unblock).
+const freedNote = (freed?: { title: string; seq: number | null }[]) =>
+  freed?.length
+    ? ` Now unblocked, not planned: ${freed
+        .map((t) => `${t.title}${t.seq ? ` (${taskCode(t.seq)})` : ""}`)
+        .join(", ")}. Ask whether to plan ${freed.length === 1 ? "it" : "them"} for today.`
+    : "";
+
 async function handleTool(
   name: string,
   args: Record<string, unknown>,
   env: Bindings,
-  userId: string
+  userId: string,
+  call: AppCall
 ): Promise<unknown> {
   const db = env.DB;
   // Where her app lives, for the task links below. Trailing slash trimmed so
@@ -1323,6 +1209,9 @@ async function handleTool(
     args = { ...args, id: resolved };
   }
 
+  const finish = (id: string, done: boolean) =>
+    call("POST", `/tasks/${id}/complete?done=${done ? 1 : 0}`);
+
   switch (name) {
     // ── list_tasks ──────────────────────────────────────────────────────────
     case "list_tasks": {
@@ -1332,7 +1221,7 @@ async function handleTool(
 
       // Named views run the SAME query as the app (lib/viewSql). The connector
       // used to keep its own copies, and they drifted from what was on screen.
-      const named = args.view !== "completed-today" && isTaskView(args.view) ? args.view : null;
+      const named = isTaskView(args.view) ? args.view : null;
       if (named) {
         const q = viewQuery(named, userId, today);
         sql = q.sql;
@@ -1341,8 +1230,7 @@ async function handleTool(
         // Parked tasks are out of every list here as well. Asking for a
         // specific task by id still finds one (get_task), and view "parked" is
         // how you reach the pile on purpose.
-        sql = `SELECT * FROM tasks WHERE user_id = ? AND parent_task_id IS NULL
-               AND parked_at IS NULL`;
+        sql = "SELECT * FROM tasks WHERE user_id = ? AND parked_at IS NULL";
         if (args.project_id) {
           sql += " AND project_id = ?";
           binds.push(args.project_id);
@@ -1374,12 +1262,12 @@ async function handleTool(
 
     // ── create_task ─────────────────────────────────────────────────────────
     case "create_task": {
-      const id = await createOneTask(db, userId, args);
-      await gcalSync(env, userId, id);
-      const row = await db.prepare("SELECT * FROM tasks WHERE id = ?").bind(id).first();
-      const [task] = await hydrateTasks(db, [row as Record<string, unknown>]);
+      const r = await call("POST", "/tasks", forApp(args));
+      if (!r.ok) return text(problem(r));
+      const t = withRefs(r.data as Record<string, unknown>, base);
       return text(
-        `Created task "${(task as Record<string, unknown>).title}" (id: ${id}, priority: P${(task as Record<string, unknown>).priority})`
+        `Created task "${t.title}" (${[t.code, `id: ${t.id}`, `priority: P${t.priority}`].filter(Boolean).join(", ")})` +
+          (t.url ? ` ${t.url}` : "")
       );
     }
 
@@ -1387,19 +1275,28 @@ async function handleTool(
     case "create_tasks": {
       const items = Array.isArray(args.tasks) ? (args.tasks as Record<string, unknown>[]) : [];
       if (!items.length) return text("No tasks provided.");
-      const ids: string[] = [];
+      const ready: Record<string, unknown>[] = [];
       for (const it of items) {
         if (!it || typeof it.title !== "string" || !it.title.trim()) continue;
-        // The gate above the switch sees only top-level args; a batch hides its
-        // dates one level down, which is exactly the sort of place a rule gets
-        // skipped. One bad date fails the whole call rather than filing 19 good
-        // tasks and one landmine.
+        // Checked for the WHOLE batch before anything is written: one bad date
+        // fails the call rather than filing half of it.
         const d = checkDateFields(it);
         if (!d.ok) return text(`Rejected "${it.title}": ${d.error}`);
-        ids.push(await createOneTask(db, userId, d.value));
+        const parent = d.value.parent_task_id;
+        if (parent != null) {
+          d.value.parent_task_id = await resolveTaskId(db, userId, parent);
+          if (!d.value.parent_task_id) return text(`No task ${parent}.`);
+        }
+        ready.push(d.value);
       }
-      for (const id of ids) await gcalSync(env, userId, id);
-      return json({ created: ids.length, ids });
+      const ids: string[] = [];
+      const failed: string[] = [];
+      for (const it of ready) {
+        const r = await call("POST", "/tasks", forApp(it));
+        if (r.ok) ids.push(r.data.id);
+        else failed.push(`"${it.title}": ${problem(r)}`);
+      }
+      return json({ created: ids.length, ids, ...(failed.length ? { failed } : {}) });
     }
 
     // ── get_task ──────────────────────────────────────────────────────────────
@@ -1415,136 +1312,78 @@ async function handleTool(
     // ── update_task ─────────────────────────────────────────────────────────
     case "update_task": {
       const id = args.id as string;
-      if (!(await ownsTask(db, userId, id))) return text(`Task ${id} not found.`);
-      // "Whenever" means no deadline, ever, so flagging a task drops its dates.
-      // Reported by name, because losing a deadline is not something a tool
-      // should do quietly just because it was implied.
-      let wheneverNote = "";
-      args = normalizeFlags(args);
-      if (flagOn(args.whenever) || DATES_THAT_UNFLAG.some((f) => f in args)) {
-        const cur = await db
-          .prepare(
-            "SELECT due_date, due_time, planned_date, whenever FROM tasks WHERE id = ? AND user_id = ?"
-          )
-          .bind(id, userId)
-          .first<Record<string, unknown>>();
-        const r = applyWheneverRule(args, cur ?? {});
-        args = r.body;
-        if (r.cleared.length)
-          wheneverNote = ` Cleared ${r.cleared.join(", ")}: a "whenever" task carries no dates.`;
-        const u = applyDateClearsWhenever(args, cur ?? {});
-        args = u.body;
-        if (u.unflagged)
-          wheneverNote += ' Removed the "whenever" flag: giving it a date says it has one.';
+      const before = await db
+        .prepare(
+          "SELECT status, due_date, due_time, planned_date, whenever FROM tasks WHERE id = ? AND user_id = ?"
+        )
+        .bind(id, userId)
+        .first<Record<string, unknown>>();
+      if (!before) return text(`Task ${id} not found.`);
+      const { id: _id, ...body } = args;
+      if (body.recurrence === "") body.recurrence = null;
+      const r = await call("PATCH", `/tasks/${id}`, forApp(body));
+      if (!r.ok) return text(problem(r));
+      let note = "";
+      // Finishing (or reopening) a task does more than change a word, so it also
+      // goes the way the app's own circle does.
+      if (body.status != null && (body.status === "done") !== (before.status === "done")) {
+        const f = await finish(id, body.status === "done");
+        if (!f.ok) return text(problem(f));
+        if (body.status === "doing") await call("PATCH", `/tasks/${id}`, { status: "doing" });
+        note += freedNote(f.data?.unblocked);
       }
-      // Moving a task into a project moves it into that project's area too.
-      await enforceProjectArea(db, userId, args);
-      const fields = TASK_WRITABLE.filter((f) => f in args);
-      if (fields.length) {
-        let set = fields.map((f) => `${f} = ?`).join(", ");
-        // Vault-born tasks owe their note an edit when synced fields change here.
-        if (fields.includes("status") || fields.includes("due_date")) {
-          set += ", vault_dirty = CASE WHEN source_path IS NOT NULL THEN 1 ELSE vault_dirty END";
-        }
-        await db.prepare(
-          `UPDATE tasks SET ${set}, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).bind(...fields.map((f) => args[f]), now(), id, userId).run();
+      // Said out loud, because losing a deadline is not something a tool should
+      // do quietly just because a flag implied it.
+      if (flagOn(args.whenever)) {
+        const lost = WHENEVER_CLEARS.filter((f) => (f in args ? args[f] : before[f]) != null);
+        if (lost.length) note += ` Cleared ${lost.join(", ")}: a "whenever" task carries no dates.`;
+      } else if (!("whenever" in args) && flagOn(before.whenever) && !flagOn(r.data.whenever)) {
+        note += ' Removed the "whenever" flag: giving it a date says it has one.';
       }
-      // label_names replaces the task's label set (pass [] to clear).
-      if (Array.isArray(args.label_names)) {
-        await syncLabels(db, userId, id, args.label_names as unknown[], true);
-      }
-      if (fields.some((f) => GCAL_FIELDS.includes(f))) await gcalSync(env, userId, id);
-      return text(`Updated task ${id}.${wheneverNote}`);
+      return text(`Updated task ${id}.${note}`);
     }
 
     // ── complete_task ────────────────────────────────────────────────────────
     case "complete_task": {
       const id = args.id as string;
       const done = args.done !== false;
-
-      // Recurring tasks roll forward instead of completing (mirrors the app's
-      // /tasks/:id/complete): advance the due date to the next occurrence, stay
-      // todo, and reset the checklist. fixed = from the due date; after_completion
-      // = from today.
-      if (done) {
-        const t = await db.prepare(
-          "SELECT recurrence, recurrence_mode, due_date FROM tasks WHERE id = ? AND user_id = ?"
-        ).bind(id, userId).first<{
-          recurrence: string | null;
-          recurrence_mode: string | null;
-          due_date: string | null;
-        }>();
-        if (t?.recurrence) {
-          const anchor =
-            t.recurrence_mode === "after_completion"
-              ? (await todayFor(db, userId))
-              : t.due_date ?? (await todayFor(db, userId));
-          const next = nextDueDate(t.recurrence, anchor);
-          if (next) {
-            await db.prepare(
-              "UPDATE tasks SET due_date = ?, status = 'todo', completed_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
-            ).bind(next, now(), id, userId).run();
-            await db.prepare("UPDATE subtasks SET done = 0 WHERE task_id = ?").bind(id).run();
-            await gcalSync(env, userId, id);
-            return text(`Task ${id} recurred: next due ${next}.`);
-          }
-        }
-      }
-
-      await db.prepare(
-        `UPDATE tasks SET status = ?, completed_at = ?, updated_at = ?,
-           vault_dirty = CASE WHEN source_path IS NOT NULL THEN 1 ELSE vault_dirty END
-         WHERE id = ? AND user_id = ?`
-      ).bind(done ? "done" : "todo", done ? now() : null, now(), id, userId).run();
-      // Re-completing keeps the event; un-completing re-pushes it.
-      await gcalSync(env, userId, id);
-      // Same rule as the app: whatever this task was holding up is now workable
-      // and gets today's plan, and it is NAMED rather than done quietly. See
-      // lib/unblock for why this derives from the completion rather than from
-      // the blocker's due date.
-      const freed = done
-        ? await planNewlyUnblocked(db, userId, id, (await todayFor(db, userId)))
-        : [];
+      const t = await db
+        .prepare("SELECT recurrence FROM tasks WHERE id = ? AND user_id = ?")
+        .bind(id, userId)
+        .first<{ recurrence: string | null }>();
+      if (!t) return text(`Task ${id} not found.`);
+      const r = await finish(id, done);
+      if (!r.ok) return text(problem(r));
       return text(
         `Task ${id} marked ${done ? "done" : "todo"}.` +
-          (freed.length
-            ? ` Unblocked and planned for today: ${freed.map((t) => t.title).join(", ")}.`
-            : "")
+          (done && t.recurrence ? " It repeats: the next occurrence returns tomorrow morning." : "") +
+          freedNote(r.data?.unblocked)
       );
     }
 
     // ── delete_task ──────────────────────────────────────────────────────────
     case "delete_task": {
       const id = args.id as string;
-      // Capture GCal linkage before deletion so we can remove the event too.
-      const linked = await db.prepare(
-        "SELECT gcal_event_id, gcal_calendar_id FROM tasks WHERE id = ? AND user_id = ?"
-      )
-        .bind(id, userId)
-        .first<{ gcal_event_id: string | null; gcal_calendar_id: string | null }>();
-      await db.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?")
-        .bind(id, userId).run();
-      if (linked?.gcal_event_id) {
-        await deleteTaskGcalEvent(
-          env,
-          linked.gcal_event_id,
-          linked.gcal_calendar_id,
-          userId
-        ).catch((e) => console.error("mcp gcal delete:", e));
-      }
-      return text(`Task ${id} deleted.`);
+      const cur = await call("GET", `/tasks/${id}`);
+      if (!cur.ok) return text(`Task ${id} not found.`);
+      const r = await call("DELETE", `/tasks/${id}`);
+      if (!r.ok) return text(problem(r));
+      return json({
+        deleted: cur.data.title,
+        undo: "Pass `snapshot` to restore_task to bring it back.",
+        snapshot: cur.data,
+      });
     }
 
     // ── reschedule_task ──────────────────────────────────────────────────────
     case "reschedule_task": {
-      await db.prepare(
-        `UPDATE tasks SET due_date = ?, due_time = ?, updated_at = ?,
-           vault_dirty = CASE WHEN source_path IS NOT NULL THEN 1 ELSE vault_dirty END
-         WHERE id = ? AND user_id = ?`
-      ).bind(args.due_date ?? null, args.due_time ?? null, now(), args.id, userId).run();
-      await gcalSync(env, userId, args.id as string);
-      return text(`Rescheduled task ${args.id} to ${args.due_date ?? "no date"}.`);
+      const due = (args.due_date as string | null) ?? null;
+      const r = await call("PATCH", `/tasks/${args.id}`, {
+        due_date: due,
+        due_time: due ? ((args.due_time as string | null) ?? null) : null,
+      });
+      if (!r.ok) return text(problem(r));
+      return text(`Rescheduled task ${args.id} to ${due ?? "no date"}.`);
     }
 
     // ── set_task_checkpoint ──────────────────────────────────────────────────
@@ -1590,7 +1429,8 @@ async function handleTool(
     // ── list_areas ───────────────────────────────────────────────────────────
     case "list_areas": {
       const { results } = await db.prepare(
-        "SELECT * FROM areas WHERE user_id = ? AND archived_at IS NULL ORDER BY position"
+        `SELECT * FROM areas WHERE user_id = ?
+          ${args.include_archived ? "" : "AND archived_at IS NULL"} ORDER BY position`
       ).bind(userId).all();
       return json({ areas: results });
     }
@@ -1620,7 +1460,7 @@ async function handleTool(
       const [backlogRes, areasRes, projectsRes] = await Promise.all([
         db.prepare(
           `SELECT * FROM tasks WHERE user_id = ? AND area_id IS NULL AND project_id IS NULL
-           AND status != 'done' ORDER BY priority, created_at`
+           AND status != 'done' AND parked_at IS NULL AND whenever = 0 ORDER BY priority, created_at`
         ).bind(userId).all(),
         db.prepare(
           "SELECT id, name, color FROM areas WHERE user_id = ? AND archived_at IS NULL ORDER BY position"
@@ -1684,12 +1524,12 @@ async function handleTool(
 
       const [todayRes, overdueRes, eventsRes] = await Promise.all([
         db.prepare(
-          `SELECT * FROM tasks WHERE user_id = ? AND status != 'done'
+          `SELECT * FROM tasks WHERE user_id = ? AND status != 'done' AND parked_at IS NULL
            AND (due_date = ? OR DATE(scheduled_start) = ?) ORDER BY priority, position`
         ).bind(userId, date, date).all(),
         db.prepare(
           `SELECT id, title, priority, due_date FROM tasks
-           WHERE user_id = ? AND due_date < ? AND status != 'done' ORDER BY due_date LIMIT 20`
+           WHERE user_id = ? AND due_date < ? AND status != 'done' AND parked_at IS NULL ORDER BY due_date LIMIT 20`
         ).bind(userId, date).all(),
         db.prepare(
           `SELECT title, start, end, all_day, is_checkbox_owned FROM calendar_events_cache
@@ -1974,14 +1814,15 @@ async function handleTool(
       nextDay.setDate(nextDay.getDate() + 1);
       const nextDayStr = nextDay.toISOString().slice(0, 10);
 
-      const [dueRes, overdueRes, completedRes, eventsRes] = await Promise.all([
+      const [parkedRes, dueRes, overdueRes, completedRes, eventsRes] = await Promise.all([
+        db.prepare(PARKED_DUE_SQL).bind(userId, date).all(),
         db.prepare(
           `SELECT id, title, priority, status, due_time, scheduled_start, time_estimate_min
-           FROM tasks WHERE user_id = ? AND (due_date = ? OR DATE(scheduled_start) = ?)
+           FROM tasks WHERE user_id = ? AND parked_at IS NULL AND (due_date = ? OR DATE(scheduled_start) = ?)
            ORDER BY priority, position`
         ).bind(userId, date, date).all(),
         db.prepare(
-          "SELECT COUNT(*) as cnt FROM tasks WHERE user_id = ? AND due_date < ? AND status != 'done'"
+          "SELECT COUNT(*) as cnt FROM tasks WHERE user_id = ? AND due_date < ? AND status != 'done' AND parked_at IS NULL"
         ).bind(userId, date).first<{ cnt: number }>(),
         db.prepare(
           "SELECT COUNT(*) as cnt FROM tasks WHERE user_id = ? AND DATE(completed_at) = ?"
@@ -2006,6 +1847,7 @@ async function handleTool(
           completed_today: completedRes?.cnt ?? 0,
         },
         due_today: dueTasks,
+        parked_to_review: decorate(parkedRes.results as Record<string, unknown>[], base),
         meetings: eventsRes.results,
       });
     }
@@ -2020,7 +1862,8 @@ async function handleTool(
       weekAhead.setDate(weekAhead.getDate() + 7);
       const weekAheadStr = weekAhead.toISOString().slice(0, 10);
 
-      const [completedRes, slippedRes, upcomingRes] = await Promise.all([
+      const [parkedRes, completedRes, slippedRes, upcomingRes] = await Promise.all([
+        db.prepare(PARKED_DUE_SQL).bind(userId, today).all(),
         db.prepare(
           `SELECT id, title, priority, completed_at FROM tasks
            WHERE user_id = ? AND status = 'done' AND completed_at >= ?
@@ -2028,12 +1871,12 @@ async function handleTool(
         ).bind(userId, weekAgoStr + "T00:00:00.000Z").all(),
         db.prepare(
           `SELECT id, title, priority, due_date FROM tasks
-           WHERE user_id = ? AND due_date >= ? AND due_date < ? AND status != 'done'
+           WHERE user_id = ? AND due_date >= ? AND due_date < ? AND status != 'done' AND parked_at IS NULL
            ORDER BY due_date, priority`
         ).bind(userId, weekAgoStr, today).all(),
         db.prepare(
           `SELECT id, title, priority, due_date FROM tasks
-           WHERE user_id = ? AND due_date >= ? AND due_date <= ? AND status != 'done'
+           WHERE user_id = ? AND due_date >= ? AND due_date <= ? AND status != 'done' AND parked_at IS NULL
            ORDER BY due_date, priority`
         ).bind(userId, today, weekAheadStr).all(),
       ]);
@@ -2048,6 +1891,8 @@ async function handleTool(
         completed_tasks: completedRes.results,
         slipped_tasks: slippedRes.results,
         upcoming_tasks: upcomingRes.results,
+        // Parked tasks whose look-again day has come: keep parked, restart or delete.
+        parked_to_review: decorate(parkedRes.results as Record<string, unknown>[], base),
       });
     }
 
@@ -2094,14 +1939,11 @@ async function handleTool(
 
     // ── update_area ───────────────────────────────────────────────────────────
     case "update_area": {
-      const fields = ["name", "color", "icon"].filter((f) => f in args);
-      if (!fields.length) return text("No fields to update.");
-      const set = fields.map((f) => `${f} = ?`).join(", ");
-      const res = await db.prepare(
-        `UPDATE areas SET ${set}, updated_at = ? WHERE id = ? AND user_id = ?`
-      ).bind(...fields.map((f) => args[f]), now(), args.id, userId).run();
-      if (!res.meta.changes) return text(`Area ${args.id} not found.`);
-      return text(`Updated area ${args.id}.`);
+      const { id: _id, archived, ...body } = args;
+      if (archived != null) body.archived_at = archived ? now() : null;
+      const r = await call("PATCH", `/areas/${args.id}`, body);
+      if (!r.ok) return text(problem(r));
+      return text(r.data ? `Updated area ${args.id}.` : `Area ${args.id} not found.`);
     }
 
     // ── archive_area ──────────────────────────────────────────────────────────
@@ -2208,29 +2050,17 @@ async function handleTool(
 
     // ── update_subtask ────────────────────────────────────────────────────────
     case "update_subtask": {
-      const sets: string[] = [];
-      const binds: unknown[] = [];
-      if ("title" in args) { sets.push("title = ?"); binds.push(args.title); }
-      if ("done" in args) { sets.push("done = ?"); binds.push(args.done ? 1 : 0); }
-      // `in args`, not a truthiness check: null is a real value here (clear the
-      // step's date / let it inherit the task's priority) and must reach the
-      // column rather than being read as "not given".
-      if ("due_date" in args) {
-        sets.push("due_date = ?");
-        binds.push((args.due_date as string | null) ?? null);
-      }
-      if ("priority" in args) {
-        sets.push("priority = ?");
-        binds.push(typeof args.priority === "number" ? args.priority : null);
-      }
-      if (!sets.length) return text("No fields to update.");
-      // Isolation: only touch a subtask whose parent task is the caller's.
-      const res = await db.prepare(
-        `UPDATE subtasks SET ${sets.join(", ")}
-         WHERE id = ? AND task_id IN (SELECT id FROM tasks WHERE user_id = ?)`
-      ).bind(...binds, args.id, userId).run();
-      if (!res.meta.changes) return text(`Subtask ${args.id} not found.`);
-      return text(`Updated subtask ${args.id}.`);
+      const step = await db
+        .prepare(
+          "SELECT s.task_id FROM subtasks s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.user_id = ?"
+        )
+        .bind(args.id, userId)
+        .first<{ task_id: string }>();
+      if (!step) return text(`Subtask ${args.id} not found.`);
+      const { id: _id, ...body } = args;
+      if (!Object.keys(body).length) return text("No fields to update.");
+      const r = await call("PATCH", `/tasks/${step.task_id}/subtasks/${args.id}`, body);
+      return text(r.ok ? `Updated subtask ${args.id}.` : problem(r));
     }
 
     // ── delete_subtask ────────────────────────────────────────────────────────
@@ -2525,18 +2355,28 @@ async function handleTool(
       );
     }
 
-    default:
-      throw { code: -32601, message: `Unknown tool: ${name}` };
+    default: {
+      const tool = CONNECTOR_TOOLS.find((t) => t.name === name);
+      if (!tool) throw { code: -32601, message: `Unknown tool: ${name}` };
+      const missing = (tool.inputSchema.required ?? []).find((k) => args[k] == null);
+      if (missing) return text(`${missing} is required.`);
+      const result = await tool.run(args, {
+        call,
+        resolveTask: (ref) => resolveTaskId(db, userId, ref),
+      });
+      return typeof result === "string" ? text(result) : json(result);
+    }
   }
 }
 
 // ── Route: POST /mcp ──────────────────────────────────────────────────────────
 
+// Everything tools/list publishes: a connector tool goes out without its handler.
+export const ALL_TOOLS = [...TOOLS, ...CONNECTOR_TOOLS.map(({ run: _run, ...t }) => t)];
+
 mcp.post("/", async (c) => {
-  const userId = await mcpUser(
-    c.env,
-    authHeaderFor(c.req.header("Authorization"), c.req.query("token"))
-  );
+  const auth = authHeaderFor(c.req.header("Authorization"), c.req.query("token"));
+  const userId = await mcpUser(c.env, auth);
   if (!userId) {
     return c.json(err(null, -32000, "Unauthorized"), 401);
   }
@@ -2556,7 +2396,7 @@ mcp.post("/", async (c) => {
       ok(id, {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "checkbox", version: "3.2.0" },
+        serverInfo: { name: "checkbox", version: "3.3.0" },
         // Server-level instructions: the client reads these once and they shape
         // every reply it writes about her tasks.
         //
@@ -2572,7 +2412,7 @@ mcp.post("/", async (c) => {
 
   // ── tools/list ────────────────────────────────────────────────────────────
   if (method === "tools/list") {
-    return c.json(ok(id, { tools: TOOLS }));
+    return c.json(ok(id, { tools: ALL_TOOLS }));
   }
 
   // ── tools/call ────────────────────────────────────────────────────────────
@@ -2580,7 +2420,20 @@ mcp.post("/", async (c) => {
     const toolName = params.name as string;
     const toolArgs = (params.arguments ?? {}) as Record<string, unknown>;
     try {
-      const result = await handleTool(toolName, toolArgs, c.env, userId);
+      // Hono's executionCtx getter throws when there is none (tests).
+      let exec: ExecutionContext | undefined;
+      try {
+        exec = c.executionCtx as ExecutionContext;
+      } catch {
+        exec = undefined;
+      }
+      const result = await handleTool(
+        toolName,
+        toolArgs,
+        c.env,
+        userId,
+        makeAppCall(c.env, auth, exec)
+      );
       return c.json(ok(id, result));
     } catch (e) {
       const msg =
@@ -2603,9 +2456,9 @@ mcp.post("/", async (c) => {
 mcp.get("/", (c) => {
   return c.json({
     name: "checkbox",
-    version: "3.1.0",
+    version: "3.3.0",
     description: "Checkbox task manager MCP server",
-    tools_count: TOOLS.length,
+    tools_count: ALL_TOOLS.length,
     auth:
       c.env.DEV_AUTH_BYPASS === "1" && !c.env.MCP_AUTH_TOKEN ? "none (dev mode)" : "bearer",
   });

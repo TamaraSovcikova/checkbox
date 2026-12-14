@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { type Bindings, getUserId } from "../db";
 import { todayFor } from "../lib/tz";
 import { addDaysIso } from "../../shared/tz";
+import { PARKED_DUE_SQL } from "../../shared/park";
 
 export const review = new Hono<{ Bindings: Bindings }>();
 
@@ -15,7 +16,7 @@ review.get("/", async (c) => {
   const weekAgo = addDaysIso(today, -7);
   const weekAhead = addDaysIso(today, 7);
 
-  const [completedRes, slippedRes, upcomingRes, createdRes, byAreaRes, parkedRes] =
+  const [completedRes, slippedRes, upcomingRes, createdRes, byAreaRes, parkedRes, parkedDueRes] =
     await Promise.all([
       c.env.DB.prepare(
         `SELECT id, title, status, completed_at FROM tasks
@@ -26,7 +27,7 @@ review.get("/", async (c) => {
         .all(),
       c.env.DB.prepare(
         `SELECT id, title, status, due_date FROM tasks
-          WHERE user_id = ? AND status != 'done' AND parent_task_id IS NULL
+          WHERE user_id = ? AND status != 'done' AND parked_at IS NULL
             AND due_date IS NOT NULL AND due_date < ?
           ORDER BY due_date, priority LIMIT 100`
       )
@@ -34,7 +35,7 @@ review.get("/", async (c) => {
         .all(),
       c.env.DB.prepare(
         `SELECT id, title, status, due_date FROM tasks
-          WHERE user_id = ? AND status != 'done' AND parent_task_id IS NULL
+          WHERE user_id = ? AND status != 'done' AND parked_at IS NULL
             AND due_date >= ? AND due_date <= ?
             AND (snoozed_until IS NULL OR snoozed_until <= ?)
           ORDER BY due_date, priority LIMIT 100`
@@ -64,6 +65,7 @@ review.get("/", async (c) => {
       )
         .bind(userId)
         .first<{ cnt: number; oldest: string | null }>(),
+      c.env.DB.prepare(PARKED_DUE_SQL).bind(userId, today).all(),
     ]);
 
   return c.json({
@@ -73,10 +75,8 @@ review.get("/", async (c) => {
       slipped: slippedRes.results.length,
       upcoming: upcomingRes.results.length,
       created: createdRes?.cnt ?? 0,
-      // Parked tasks appear in no list and nothing brings them back, so the one
-      // moment they can honestly be reconsidered is the moment you are already
-      // reconsidering things. A count, not the tasks: the review is for noticing
-      // that six decisions are sitting unexamined, not for re-reading them here.
+      // The whole pile as a count. The ones whose look-again day has come are
+      // listed by name below (parked_to_review).
       parked: parkedRes?.cnt ?? 0,
       // ...and how long the oldest has sat, because "6 parked" is a fact and
       // "6 parked, oldest 8 months" is a prompt.
@@ -85,6 +85,7 @@ review.get("/", async (c) => {
     completed_tasks: completedRes.results,
     slipped_tasks: slippedRes.results,
     upcoming_tasks: upcomingRes.results,
+    parked_to_review: parkedDueRes.results,
     by_area: byAreaRes.results.map((r) => ({
       area: r.area,
       completed: Number(r.completed),
