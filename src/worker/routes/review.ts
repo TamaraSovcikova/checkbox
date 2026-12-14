@@ -3,6 +3,7 @@ import { type Bindings, getUserId } from "../db";
 import { todayFor } from "../lib/tz";
 import { addDaysIso } from "../../shared/tz";
 import { PARKED_DUE_SQL } from "../../shared/park";
+import { LEFT_BEHIND_SQL } from "../../shared/leftBehind";
 
 export const review = new Hono<{ Bindings: Bindings }>();
 
@@ -16,7 +17,7 @@ review.get("/", async (c) => {
   const weekAgo = addDaysIso(today, -7);
   const weekAhead = addDaysIso(today, 7);
 
-  const [completedRes, slippedRes, upcomingRes, createdRes, byAreaRes, parkedRes, parkedDueRes] =
+  const [completedRes, slippedRes, upcomingRes, createdRes, byAreaRes, parkedRes, parkedDueRes, leftRes] =
     await Promise.all([
       c.env.DB.prepare(
         `SELECT id, title, status, completed_at FROM tasks
@@ -66,6 +67,7 @@ review.get("/", async (c) => {
         .bind(userId)
         .first<{ cnt: number; oldest: string | null }>(),
       c.env.DB.prepare(PARKED_DUE_SQL).bind(userId, today).all(),
+      c.env.DB.prepare(LEFT_BEHIND_SQL).bind(userId).all(),
     ]);
 
   return c.json({
@@ -86,6 +88,7 @@ review.get("/", async (c) => {
     slipped_tasks: slippedRes.results,
     upcoming_tasks: upcomingRes.results,
     parked_to_review: parkedDueRes.results,
+    left_behind: leftRes.results,
     by_area: byAreaRes.results.map((r) => ({
       area: r.area,
       completed: Number(r.completed),

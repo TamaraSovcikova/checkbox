@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import type { Task } from "../../shared/types";
 import { ConfirmSubtasksDialog } from "../components/ConfirmSubtasksDialog";
-import { useCompleteAllSubtasks } from "./queries";
+import { openChildren, unfinishedUnder } from "../../shared/leftBehind";
+import { useCompleteAllSubtasks, useCompleteTask } from "./queries";
 
 // Finishing a task that still has open steps is nearly always a slip: the steps
 // were done and never ticked, or one was genuinely forgotten. The guard asks
@@ -24,6 +25,7 @@ import { useCompleteAllSubtasks } from "./queries";
 // that ignores the flag is still correct.
 export function useCompleteGuard() {
   const completeAll = useCompleteAllSubtasks();
+  const complete = useCompleteTask();
   const [pending, setPending] = useState<{
     tasks: Task[];
     proceed: (alsoCompleteSubtasks: boolean) => void | Promise<void>;
@@ -31,7 +33,7 @@ export function useCompleteGuard() {
 
   // Un-completing never asks: putting a task back is not a claim about steps.
   const needsAsking = (t: Task) =>
-    t.status !== "done" && (t.subtasks ?? []).some((s) => !s.done);
+    t.status !== "done" && unfinishedUnder(t).length > 0;
 
   function guard(
     task: Task,
@@ -60,7 +62,12 @@ export function useCompleteGuard() {
     setPending(null);
     if (!p) return;
     if (alsoCompleteSubtasks)
-      await Promise.all(p.tasks.map((t) => completeAll.mutateAsync(t.id)));
+      await Promise.all(
+        p.tasks.flatMap((t) => [
+          completeAll.mutateAsync(t.id),
+          ...openChildren(t).map((c) => complete.mutateAsync({ id: c.id, done: true })),
+        ])
+      );
     await p.proceed(alsoCompleteSubtasks);
   }
 

@@ -456,7 +456,19 @@ tasks.post("/:id/complete", async (c) => {
     ? await findNewlyUnblocked(c.env.DB, userId, id, (await todayFor(c.env.DB, userId)))
     : [];
 
-  return c.json({ ok: true, recurred: false, unblocked });
+  // Cards under this one stay open when it is finished. Named for the same reason.
+  const openChildren = done
+    ? (
+        await c.env.DB.prepare(
+          `SELECT id, seq, title FROM tasks
+            WHERE parent_task_id = ? AND user_id = ? AND status != 'done'`
+        )
+          .bind(id, userId)
+          .all()
+      ).results
+    : [];
+
+  return c.json({ ok: true, recurred: false, unblocked, open_children: openChildren });
 });
 
 // Skip one occurrence of a recurring task: advance the due date to the next

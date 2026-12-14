@@ -83,6 +83,24 @@ export function ReviewPage() {
             </ReviewCard>
           )}
 
+          {!!data.left_behind?.length && (
+            <ReviewCard title="Left behind">
+              <p className="text-sm text-muted">
+                Still open, but the task they belong to is finished.
+              </p>
+              <ul className="mt-3 space-y-2 border-t border-border/60 pt-3">
+                {data.left_behind.map((t) => (
+                  <li key={t.id} className="text-sm leading-snug">
+                    <Link to={`/task/${t.id}`} className="text-foreground hover:text-primary">
+                      {t.title}
+                    </Link>
+                    <span className="block text-xs text-subtle">Part of {t.parent_title}</span>
+                  </li>
+                ))}
+              </ul>
+            </ReviewCard>
+          )}
+
           <ReviewCard title="Progress">
             <StatsWidget />
           </ReviewCard>

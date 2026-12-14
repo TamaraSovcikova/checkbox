@@ -552,6 +552,8 @@ export interface WeeklyReview {
   upcoming_tasks: (TaskRef & { due_date: string | null })[];
   // Parked tasks whose look-again day has come.
   parked_to_review?: { id: string; title: string; park_reason: string | null; review_on: string }[];
+  // Open cards whose parent is finished (shared/leftBehind).
+  left_behind?: { id: string; title: string; parent_title: string }[];
   by_area: { area: string; completed: number }[];
 }
 

@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import type { Task } from "../../shared/types";
+import { unfinishedUnder } from "../../shared/leftBehind";
 import { Button } from "./ui";
 import { CloseIcon } from "../lib/icons";
 
@@ -27,8 +28,7 @@ export function ConfirmSubtasksDialog({
 }) {
   const list = tasks ?? [];
   const open = list.length > 0;
-  const openSteps = (t: Task) => (t.subtasks ?? []).filter((s) => !s.done);
-  const total = list.reduce((n, t) => n + openSteps(t).length, 0);
+  const total = list.reduce((n, t) => n + unfinishedUnder(t).length, 0);
   const single = list.length === 1 ? list[0] : null;
 
   return (
@@ -63,7 +63,7 @@ export function ConfirmSubtasksDialog({
 
           <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-md bg-surface-2/60 p-2">
             {single
-              ? openSteps(single).map((s) => (
+              ? unfinishedUnder(single).map((s) => (
                   <li key={s.id} className="text-sm text-foreground">
                     {s.title}
                   </li>
@@ -75,7 +75,7 @@ export function ConfirmSubtasksDialog({
                   >
                     <span className="min-w-0 truncate">{t.title}</span>
                     <span className="shrink-0 text-[11px] text-subtle">
-                      {openSteps(t).length} open
+                      {unfinishedUnder(t).length} open
                     </span>
                   </li>
                 ))}

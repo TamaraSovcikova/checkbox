@@ -24,6 +24,7 @@ import {
 } from "../../shared/dates";
 import { CONNECTOR_TOOLS, makeAppCall, problem, type AppCall } from "../lib/connector-tools";
 import { PARKED_DUE_SQL } from "../../shared/park";
+import { LEFT_BEHIND_SQL } from "../../shared/leftBehind";
 import { runFilterQuery } from "./filters";
 import {
   taskCode,
@@ -1155,6 +1156,14 @@ const freedNote = (freed?: { title: string; seq: number | null }[]) =>
         .join(", ")}. Ask whether to plan ${freed.length === 1 ? "it" : "them"} for today.`
     : "";
 
+// Finishing a card does not finish the cards under it, so they are said out loud.
+const underNote = (open?: { title: string; seq: number | null }[]) =>
+  open?.length
+    ? ` Still open under it: ${open
+        .map((t) => `${t.title}${t.seq ? ` (${taskCode(t.seq)})` : ""}`)
+        .join(", ")}. Ask whether to finish, keep or delete ${open.length === 1 ? "it" : "them"}.`
+    : "";
+
 async function handleTool(
   name: string,
   args: Record<string, unknown>,
@@ -1330,7 +1339,7 @@ async function handleTool(
         const f = await finish(id, body.status === "done");
         if (!f.ok) return text(problem(f));
         if (body.status === "doing") await call("PATCH", `/tasks/${id}`, { status: "doing" });
-        note += freedNote(f.data?.unblocked);
+        note += freedNote(f.data?.unblocked) + underNote(f.data?.open_children);
       }
       // Said out loud, because losing a deadline is not something a tool should
       // do quietly just because a flag implied it.
@@ -1357,7 +1366,8 @@ async function handleTool(
       return text(
         `Task ${id} marked ${done ? "done" : "todo"}.` +
           (done && t.recurrence ? " It repeats: the next occurrence returns tomorrow morning." : "") +
-          freedNote(r.data?.unblocked)
+          freedNote(r.data?.unblocked) +
+          underNote(r.data?.open_children)
       );
     }
 
@@ -1814,8 +1824,9 @@ async function handleTool(
       nextDay.setDate(nextDay.getDate() + 1);
       const nextDayStr = nextDay.toISOString().slice(0, 10);
 
-      const [parkedRes, dueRes, overdueRes, completedRes, eventsRes] = await Promise.all([
+      const [parkedRes, leftRes, dueRes, overdueRes, completedRes, eventsRes] = await Promise.all([
         db.prepare(PARKED_DUE_SQL).bind(userId, date).all(),
+        db.prepare(LEFT_BEHIND_SQL).bind(userId).all(),
         db.prepare(
           `SELECT id, title, priority, status, due_time, scheduled_start, time_estimate_min
            FROM tasks WHERE user_id = ? AND parked_at IS NULL AND (due_date = ? OR DATE(scheduled_start) = ?)
@@ -1848,6 +1859,8 @@ async function handleTool(
         },
         due_today: dueTasks,
         parked_to_review: decorate(parkedRes.results as Record<string, unknown>[], base),
+        // Still open though the task they sit under is finished: ask about them.
+        left_behind: decorate(leftRes.results as Record<string, unknown>[], base),
         meetings: eventsRes.results,
       });
     }
@@ -1862,8 +1875,9 @@ async function handleTool(
       weekAhead.setDate(weekAhead.getDate() + 7);
       const weekAheadStr = weekAhead.toISOString().slice(0, 10);
 
-      const [parkedRes, completedRes, slippedRes, upcomingRes] = await Promise.all([
+      const [parkedRes, leftRes, completedRes, slippedRes, upcomingRes] = await Promise.all([
         db.prepare(PARKED_DUE_SQL).bind(userId, today).all(),
+        db.prepare(LEFT_BEHIND_SQL).bind(userId).all(),
         db.prepare(
           `SELECT id, title, priority, completed_at FROM tasks
            WHERE user_id = ? AND status = 'done' AND completed_at >= ?
@@ -1893,6 +1907,8 @@ async function handleTool(
         upcoming_tasks: upcomingRes.results,
         // Parked tasks whose look-again day has come: keep parked, restart or delete.
         parked_to_review: decorate(parkedRes.results as Record<string, unknown>[], base),
+        // Still open though the task they sit under is finished: ask about them.
+        left_behind: decorate(leftRes.results as Record<string, unknown>[], base),
       });
     }
 
