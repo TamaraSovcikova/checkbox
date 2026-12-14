@@ -200,13 +200,3 @@ export async function generateDayPlan(
   }
   return { id, plan };
 }
-
-// Cron helper: draft today's plan for every user (best-effort, per-user isolated).
-export async function generateDayPlansForAll(env: Bindings): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT id FROM users").all<{
-    id: string;
-  }>();
-  for (const { id } of results) {
-    await generateDayPlan(env, id).catch(console.error);
-  }
-}

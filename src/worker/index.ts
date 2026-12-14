@@ -28,7 +28,6 @@ import { focus } from "./routes/focus";
 import { syncCalendar, renewWatchChannel } from "./lib/sync";
 import { sendMorningBrief } from "./lib/brief";
 import { resurrectRecurring } from "./lib/resurrect";
-import { generateDayPlansForAll } from "./lib/planner";
 import { emitTrackerTasks } from "./lib/trackers";
 import { sendDueReminders } from "./lib/reminders";
 
@@ -104,15 +103,13 @@ export default {
     if (cron === "0 6 * * *") {
       // Cadence trackers that have gone past their target become real tasks
       // FIRST, so a cadence that came due overnight is in today's list before
-      // the plan is drafted and the brief announces it.
+      // the brief announces it. Sequential for that reason.
       //
-      // Sequential rather than waitUntil'd in parallel with the planner: the
-      // planner reads the task list, and a task that appears halfway through
-      // would be a coin toss as to whether it was considered.
+      // No day plan is drafted here. A plan is made only when asked for, from
+      // the Plan my day button or the connector's propose_day_plan.
       ctx.waitUntil(
         // Recurring resurrection FIRST: yesterday's completed dailies wake as
-        // today's occurrences before the planner reads the list and the brief
-        // announces it.
+        // today's occurrences before the brief announces them.
         resurrectRecurring(env)
           .catch(console.error)
           .then(async () => {
@@ -124,7 +121,6 @@ export default {
             }
           })
           .catch(console.error)
-          .then(() => generateDayPlansForAll(env))
           .then(() => sendMorningBrief(env))
           .catch(console.error)
       );
