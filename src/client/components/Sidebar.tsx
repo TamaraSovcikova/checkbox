@@ -36,7 +36,7 @@ import {
   FlowIcon,
   HomeIcon,
   MailIcon,
-  PinsIcon,
+  ListIcon,
   CadenceIcon,
   SettingsIcon,
   LogOutIcon,
@@ -91,13 +91,13 @@ const TASK_VIEWS: NavDef[] = [
 const PLAN_VIEWS: NavDef[] = [
   { to: "/calendar", label: "Calendar", icon: CalendarIcon },
   { to: "/flow", label: "Flow", icon: FlowIcon },
+  { to: "/lists", label: "Lists", icon: ListIcon },
 ];
 const REVIEW_VIEWS: NavDef[] = [
   { to: "/review", label: "Weekly review", icon: ReviewIcon },
   { to: "/mail", label: "Mail coverage", icon: MailIcon },
 ];
 const MORE_VIEWS: NavDef[] = [
-  { to: "/pins", label: "Cards", icon: PinsIcon },
   { to: "/cadences", label: "Cadences", icon: CadenceIcon },
   // Under More on purpose: a parked task is one you have decided not to think
   // about, so its list is somewhere you go deliberately, a few times a year.

@@ -472,6 +472,13 @@ export interface PinItem {
   // the live title and status are read from the task. Ticking the line completes
   // the task itself. An unset task_id is a plain hand-typed line.
   task_id?: string;
+  // Details a line can carry on the Lists page (shared/lists).
+  note?: string;
+  price?: string;
+  link?: string;
+  group?: string;
+  // Set aside with the list's got_label button.
+  got?: boolean;
 }
 export interface Pin {
   id: string;
@@ -498,6 +505,10 @@ export interface Pin {
   updated_at: string;
   // Archived instead of deleted (#4): off every page and the board, restorable.
   archived_at?: string | null;
+  // How ticking works (shared/lists modeOf); null keeps the pre-Lists behaviour.
+  mode?: "plain" | "clear" | "keep" | null;
+  // Words on the button that sets a line aside, such as "Got it".
+  got_label?: string | null;
 }
 
 // ── Gmail coverage (Phase A) ────────────────────────────────────────────────

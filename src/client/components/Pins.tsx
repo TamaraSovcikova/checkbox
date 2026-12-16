@@ -33,6 +33,7 @@ import { CadenceStrip } from "./Cadences";
 import { boardColumns, columnOf, dropPatch, missingPlaces, LOOSE } from "../lib/pinBoard";
 import { indexAtPointer } from "../lib/dropIndex";
 import { cn } from "@/lib/utils";
+import { modeOf } from "../../shared/lists";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -68,7 +69,7 @@ const newItem = (text: string): PinItem => ({
 type Placement = Pin["placement"];
 
 // Compact colour picker: a swatch that opens the area-colour palette inline.
-function ColorPicker({
+export function ColorPicker({
   color,
   onPick,
 }: {
@@ -122,7 +123,7 @@ function ColorPicker({
 
 // The round tick used on card lines, matching the task rows rather than the
 // browser's native square checkbox, which read as a form rather than a list.
-function CheckDot({
+export function CheckDot({
   checked,
   onToggle,
   label,
@@ -458,7 +459,7 @@ export function PinLineText({
   );
 }
 
-function LinkedTaskLine({
+export function LinkedTaskLine({
   item,
   task,
   onUnlink,
@@ -544,6 +545,7 @@ function ListLine({
   onEdit,
   onCommit,
   onRemove,
+  tickable = true,
 }: {
   it: PinItem;
   task: Task | undefined;
@@ -552,13 +554,19 @@ function ListLine({
   onEdit: (v: string) => void;
   onCommit: () => void;
   onRemove: () => void;
+  // A plain list (shared/lists) has no ticks: its lines are things to keep.
+  tickable?: boolean;
 }) {
   if (it.task_id) {
     return <LinkedTaskLine item={it} task={task} onUnlink={onRemove} accent={accent} />;
   }
   return (
     <div className="group/line flex items-start gap-2">
-      <CheckDot checked={it.done} onToggle={onToggle} label={it.text} accent={accent} />
+      {tickable ? (
+        <CheckDot checked={it.done} onToggle={onToggle} label={it.text} accent={accent} />
+      ) : (
+        <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-subtle" aria-hidden="true" />
+      )}
       <PinLineText value={it.text} done={it.done} onChange={onEdit} onCommit={onCommit} />
       <button
         onClick={onRemove}
@@ -711,8 +719,16 @@ function PinCard({
   // are still one click away.
   const [showAll, setShowAll] = useState(false);
   const [showDone, setShowDone] = useState(false);
-  const openItems = items.filter((i) => !isItemDone(i));
-  const doneItems = items.filter(isItemDone);
+  // Text and lines live on one card now (Lists): a card shows its text when it
+  // has some, its lines when it has some, and an old card keeps its old shape.
+  const mode = modeOf(pin);
+  const ticks = mode !== "plain";
+  const hasLines = pin.kind === "list" || items.some((i) => !i.task_id);
+  const hasText = pin.kind === "note" || body.trim().length > 0;
+  // A line set aside ("Got it") is kept on the Lists page, not on the card.
+  const kept = items.filter((i) => !i.got);
+  const openItems = mode === "clear" ? kept.filter((i) => !isItemDone(i)) : kept;
+  const doneItems = mode === "clear" ? kept.filter(isItemDone) : [];
   const cap = compact || showAll ? Infinity : board ? 3 : OPEN_LINES_SHOWN;
   const visibleOpen = openItems.slice(0, cap);
   const hiddenOpen = openItems.length - visibleOpen.length;
@@ -827,7 +843,7 @@ function PinCard({
             + title
           </button>
         )}
-        {pin.kind === "list" && items.length > 0 && (
+        {hasLines && ticks && items.length > 0 && (
           <span className="mt-1 shrink-0 text-[11px] tabular-nums text-subtle">
             {done}/{items.length}
           </span>
@@ -859,7 +875,7 @@ function PinCard({
       </div>
 
       {/* Progress for a checklist: a thin bar reads faster than "3/10". */}
-      {pin.kind === "list" && items.length > 0 && (
+      {hasLines && ticks && items.length > 0 && (
         <div className="mb-2 h-1 overflow-hidden rounded-full bg-surface-2">
           <div
             className="h-full rounded-full transition-[width]"
@@ -947,8 +963,19 @@ function PinCard({
           areaId={pin.scope?.startsWith("area:") ? pin.scope.slice(5) : null}
           limit={compact ? 4 : 6}
         />
-      ) : pin.kind === "list" ? (
-        <div className="space-y-1">
+      ) : (
+        <>
+        {hasText && (
+          <PinBody
+            value={body}
+            onChange={setBody}
+            onCommit={() => {
+              if (body !== (pin.body ?? "")) update.mutate({ id: pin.id, body: { body } });
+            }}
+          />
+        )}
+        {hasLines && (
+        <div className={cn("space-y-1", hasText && "mt-2 border-t border-border pt-2")}>
           {visibleOpen.map((it) => (
             <ListLine
               key={it.id}
@@ -959,6 +986,7 @@ function PinCard({
               onEdit={(v) => editItem(it.id, v)}
               onCommit={commitItem}
               onRemove={() => removeItem(it.id)}
+              tickable={ticks}
             />
           ))}
           {hiddenOpen > 0 && (
@@ -1022,19 +1050,13 @@ function PinCard({
             </div>
           )}
         </div>
-      ) : (
-        <PinBody
-          value={body}
-          onChange={setBody}
-          onCommit={() => {
-            if (body !== (pin.body ?? "")) update.mutate({ id: pin.id, body: { body } });
-          }}
-        />
+        )}
+        </>
       )}
 
       {/* A reminder's linked tasks. A note has no lines of its own, so these sit
           under the text rather than in it, and it stays a reminder, not a list. */}
-      {pin.kind === "note" && linkedItems.length > 0 && (
+      {!hasLines && linkedItems.length > 0 && (
         <div className="mt-2 space-y-0.5 border-t border-border pt-2">
           {linkedItems.map((it) => (
             <LinkedTaskLine

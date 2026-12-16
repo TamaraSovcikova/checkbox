@@ -10,6 +10,7 @@ import type {
   MailCandidateRow,
   GmailStatus,
   Pin,
+  PinItem,
   Project,
   SavedFilter,
   Stats,
@@ -353,6 +354,21 @@ export const api = {
   updatePin: (id: string, b: Partial<Pin>) =>
     http<Pin>(`/api/pins/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
   deletePin: (id: string) => httpMutate("DELETE", `/api/pins/${id}`),
+  // One line at a time (routes/pins.ts), so edits to different lines never
+  // overwrite each other.
+  addPinLine: (id: string, b: Record<string, unknown>) =>
+    httpMutate<{ added: PinItem[]; card: Pin }>("POST", `/api/pins/${id}/items`, b),
+  updatePinLine: (id: string, lineId: string, b: Record<string, unknown>) =>
+    httpMutate<PinItem>("PATCH", `/api/pins/${id}/items/${lineId}`, b),
+  deletePinLine: (id: string, lineId: string) =>
+    httpMutate("DELETE", `/api/pins/${id}/items/${lineId}`),
+  pinLineToTask: (id: string, lineId: string, b: Record<string, unknown> = {}) =>
+    httpMutate<{ task: { id: string; seq: number | null; title: string } }>(
+      "POST",
+      `/api/pins/${id}/items/${lineId}/task`,
+      b
+    ),
+  pinTextToLines: (id: string) => httpMutate<Pin>("POST", `/api/pins/${id}/text-to-lines`, {}),
 
   // ambient day plan (#30)
   dayPlanToday: () => http<DayPlan | null>("/api/plans/today"),

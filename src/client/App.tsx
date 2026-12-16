@@ -18,7 +18,7 @@ import { ReviewPage } from "./ReviewPage";
 import { TaskLinkPage } from "./TaskLinkPage";
 import { SharePage } from "./SharePage";
 import { MailInboxPage } from "./components/MailInbox";
-import { PinsPage } from "./components/Pins";
+import { ListsPage } from "./components/ListsPage";
 import { CadencesPage } from "./components/Cadences";
 
 // Lazy: the calendar pulls in its own timeline code; keep it out of the
@@ -103,7 +103,9 @@ export default function App() {
               <Route path="flow" element={<FlowPage />} />
               <Route path="home" element={<HomePage />} />
               <Route path="mail" element={<MailInboxPage />} />
-              <Route path="pins" element={<PinsPage />} />
+              <Route path="lists" element={<ListsPage />} />
+              {/* Cards became Lists; old links and bookmarks still land. */}
+              <Route path="pins" element={<Navigate to="/lists" replace />} />
               <Route path="cadences" element={<CadencesPage />} />
               <Route path="area/:id" element={<AreaPage />} />
               <Route path="project/:id" element={<ProjectPage />} />

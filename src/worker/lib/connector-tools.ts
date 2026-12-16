@@ -326,38 +326,64 @@ export const CONNECTOR_TOOLS: ConnectorTool[] = [
   {
     name: "cards",
     description:
-      "The user's cards: notes and checklists that are not tasks and never appear in Today (a shopping list, a packing list). `kind` is note or list. add_line and set_line work on a list.",
+      "The user's Lists (shown as Lists in the app, stored as cards): things to keep that are not tasks and never appear in Today or any count, such as wants, ideas, a packing list or a shopping list. RULE: something with no date and no commitment (a wish, an idea, a thing to buy one day) goes on a list as a line, never into a task. A list has optional text on top (markdown, `body`) and lines below. Each line can carry a note, a price, a link and a group. `mode`: plain (no ticks, for wants and ideas), clear (a ticked line folds away) or keep (ticks stay, progress shows). `got_label` puts a button such as \"Got it\" on each line that sets it aside without deleting it (set_line got). line_to_task turns a line into a task and takes it off the list. text_to_lines turns each row of the text into a line.",
     inputSchema: {
       type: "object",
       properties: {
-        action: action(["list", "create", "update", "add_line", "set_line", "remove_line", "archive", "restore", "delete"]),
-        id: { type: "string", description: "Card id. For everything but list and create." },
-        kind: { type: "string", enum: ["note", "list"] },
+        action: action([
+          "list",
+          "create",
+          "update",
+          "add_line",
+          "set_line",
+          "remove_line",
+          "line_to_task",
+          "text_to_lines",
+          "archive",
+          "restore",
+          "delete",
+        ]),
+        id: { type: "string", description: "List id. For everything but list and create." },
         title: str,
-        body: { type: "string", description: "The text of a note card." },
+        body: { type: "string", description: "The text on top of the list (markdown)." },
         lines: { type: "array", items: str, description: "For create, and for add_line when adding several." },
         line: { type: "string", description: "For add_line, or the new text in set_line." },
-        line_id: { type: "string", description: "For set_line and remove_line." },
-        done: { type: "boolean", description: "For set_line." },
+        line_id: { type: "string", description: "For set_line, remove_line and line_to_task." },
+        note: nstr,
+        price: nstr,
+        link: nstr,
+        group: { type: ["string", "null"], description: "Lines with the same group show together under it." },
+        done: { type: "boolean", description: "For set_line: ticked." },
+        got: { type: "boolean", description: "For set_line: set aside with the list's got_label button." },
+        mode: { type: "string", enum: ["plain", "clear", "keep"] },
+        got_label: nstr,
+        area_id: { type: "string", description: "For line_to_task: file the new task in this area." },
+        project_id: { type: "string", description: "For line_to_task: file the new task in this project." },
         color: nstr,
-        scope: { type: "string", description: "Page it belongs to: today, view:<name>, area:<id> or project:<id>." },
-        placement: { type: "string", enum: ["unpinned", "top", "side"] },
+        scope: { type: "string", description: "Page it shows on: today, view:<name>, area:<id> or project:<id>." },
+        placement: {
+          type: "string",
+          enum: ["unpinned", "top", "side"],
+          description: "unpinned keeps it on the Lists page only.",
+        },
+        kind: { type: "string", enum: ["note", "list"], description: "Legacy; text and lines both work on either." },
       },
       required: ["action"],
     },
     run: async (a, { call }) => {
       if (a.action === "list") return out(await call("GET", "/pins"));
-      const lines = (xs: unknown[]) =>
-        xs.map((t) => ({ id: crypto.randomUUID(), text: String(t), done: false }));
-      const look = pick(a, ["kind", "title", "body", "color", "scope", "placement"]);
-      if (a.action === "create")
-        return out(
-          await call("POST", "/pins", {
-            ...look,
-            kind: a.kind ?? (a.lines ? "list" : "note"),
-            ...(a.lines ? { items: lines(a.lines) } : {}),
-          })
-        );
+      const look = pick(a, ["kind", "title", "body", "color", "scope", "placement", "mode", "got_label"]);
+      const lineFields = pick(a, ["note", "price", "link", "group"]);
+      if (a.action === "create") {
+        const made = await call("POST", "/pins", {
+          placement: "unpinned",
+          ...look,
+          kind: a.kind ?? (a.lines || !a.body ? "list" : "note"),
+        });
+        if (!made.ok || !a.lines?.length) return out(made);
+        const filled = await call("POST", `/pins/${enc(made.data.id)}/items`, { lines: a.lines, at: "end" });
+        return filled.ok ? filled.data.card : problem(filled);
+      }
       const miss = need(a, "id");
       if (miss) return miss;
       const path = `/pins/${enc(a.id)}`;
@@ -365,29 +391,29 @@ export const CONNECTOR_TOOLS: ConnectorTool[] = [
       if (a.action === "archive" || a.action === "restore")
         return out(await call("PATCH", path, { archived_at: a.action === "archive" }));
       if (a.action === "delete") return out(await call("DELETE", path));
-
-      const all = await call("GET", "/pins");
-      if (!all.ok) return problem(all);
-      const card = (all.data as Json[]).find((p) => p.id === a.id);
-      if (!card) return `No card ${a.id}.`;
-      if (card.kind !== "list") return "That card is a note, so it has no lines. Use update with body.";
-      let items: Json[] = card.items;
+      if (a.action === "text_to_lines") return out(await call("POST", `${path}/text-to-lines`));
       if (a.action === "add_line") {
-        const extra = [...(a.lines ?? []), ...(a.line ? [a.line] : [])];
-        if (!extra.length) return "line or lines is required.";
-        items = [...items, ...lines(extra)];
-      } else {
-        if (!items.some((i) => i.id === a.line_id)) return `No line ${a.line_id}.`;
-        items =
-          a.action === "remove_line"
-            ? items.filter((i) => i.id !== a.line_id)
-            : items.map((i) =>
-                i.id === a.line_id
-                  ? { ...i, ...(a.line != null ? { text: a.line } : {}), ...("done" in a ? { done: !!a.done } : {}) }
-                  : i
-              );
+        const texts = [...(a.lines ?? []), ...(a.line ? [a.line] : [])];
+        if (!texts.length) return "line or lines is required.";
+        return out(await call("POST", `${path}/items`, { lines: texts, at: "end", ...lineFields }));
       }
-      return out(await call("PATCH", path, { items }));
+      const noLine = need(a, "line_id");
+      if (noLine) return noLine;
+      const linePath = `${path}/items/${enc(a.line_id)}`;
+      if (a.action === "remove_line") return out(await call("DELETE", linePath));
+      if (a.action === "line_to_task") {
+        const r = await call("POST", `${linePath}/task`, pick(a, ["area_id", "project_id"]));
+        if (!r.ok) return problem(r);
+        const t = r.data.task;
+        return { ...r.data, code: t?.seq != null ? `CB-${t.seq}` : undefined };
+      }
+      return out(
+        await call("PATCH", linePath, {
+          ...lineFields,
+          ...(a.line != null ? { text: a.line } : {}),
+          ...pick(a, ["done", "got"]),
+        })
+      );
     },
   },
   {

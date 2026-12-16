@@ -261,3 +261,69 @@ describe("subtasks, one level deep", () => {
     expect(row(made.id).parent_task_id).toBe("trip");
   });
 });
+
+describe("lists", () => {
+  it("text and lines on one list, lines with details, set aside and turned into a task", async () => {
+    const list = await ask("cards", {
+      action: "create",
+      title: "Wants",
+      body: "Things I would like",
+      lines: ["Leather gloves"],
+      mode: "plain",
+      got_label: "Got it",
+    });
+    expect(list).toMatchObject({ mode: "plain", got_label: "Got it", body: "Things I would like", placement: "unpinned" });
+    const gloves = list.items[0];
+    await say("cards", { action: "add_line", id: list.id, line: "Wool scarf", group: "Clothes", price: "30" });
+    let items = (await ask("cards", { action: "list" }))[0].items;
+    expect(items.map((i: any) => i.text)).toEqual(["Leather gloves", "Wool scarf"]);
+    expect(items[1]).toMatchObject({ group: "Clothes", price: "30" });
+
+    await say("cards", { action: "set_line", id: list.id, line_id: gloves.id, got: true, note: "brown" });
+    items = (await ask("cards", { action: "list" }))[0].items;
+    expect(items[0]).toMatchObject({ got: true, note: "brown" });
+    await say("cards", { action: "set_line", id: list.id, line_id: gloves.id, note: "" });
+    items = (await ask("cards", { action: "list" }))[0].items;
+    expect(items[0].note).toBeUndefined();
+
+    const made = await ask("cards", { action: "line_to_task", id: list.id, line_id: items[1].id });
+    expect(made.code).toMatch(/^CB-\d+$/);
+    expect(row(made.task.id)).toMatchObject({ title: "Wool scarf", notes: "Price: 30", status: "todo" });
+    items = (await ask("cards", { action: "list" }))[0].items;
+    expect(items.map((i: any) => i.text)).toEqual(["Leather gloves"]);
+  });
+
+  it("turns each row of the text into a line, headings into groups", async () => {
+    const list = await ask("cards", {
+      action: "create",
+      title: "Trip",
+      body: "## Pack\n- socks\n- [x] torch\n\n## Book\n1. train",
+    });
+    const after = await ask("cards", { action: "text_to_lines", id: list.id });
+    expect(after.body).toBeNull();
+    expect(after.items.map((i: any) => [i.text, i.done, i.group])).toEqual([
+      ["socks", false, "Pack"],
+      ["torch", true, "Pack"],
+      ["train", false, "Book"],
+    ]);
+  });
+
+  it("two edits to different lines both survive", async () => {
+    const list = await ask("cards", { action: "create", title: "Shop", lines: ["milk", "eggs"] });
+    const [milk, eggs] = list.items;
+    await Promise.all([
+      say("cards", { action: "set_line", id: list.id, line_id: milk.id, done: true }),
+      say("cards", { action: "set_line", id: list.id, line_id: eggs.id, line: "six eggs" }),
+    ]);
+    const items = (await ask("cards", { action: "list" }))[0].items;
+    expect(items.map((i: any) => [i.text, i.done])).toEqual([
+      ["milk", true],
+      ["six eggs", false],
+    ]);
+  });
+
+  it("refuses a mode it does not know", async () => {
+    const list = await ask("cards", { action: "create", title: "x", mode: "loud" });
+    expect(list.mode).toBeNull();
+  });
+});
