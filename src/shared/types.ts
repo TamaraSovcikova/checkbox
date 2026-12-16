@@ -182,6 +182,7 @@ export interface Task {
 export interface TaskRef {
   id: string;
   title: string;
+  seq?: number | null;
   status: TaskStatus;
   // Carried on BLOCKER refs so a blocked task can say when its blocker is owed
   // without making you open the blocker to find out. Optional because most refs

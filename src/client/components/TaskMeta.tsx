@@ -177,6 +177,12 @@ export function TaskMeta({
           {taskCode(task.seq)}
         </span>
       )}
+      {/* A subtask names the task it belongs to (SubtaskCards). */}
+      {task.parent && (
+        <span className="max-w-[14rem] truncate text-muted" title={`Part of: ${task.parent.title}`}>
+          ↳ {task.parent.title}
+        </span>
+      )}
       {/* Set aside deliberately. It reaches almost no list, but where it does
           (the Parked view, a search result, a link chip) it has to say why it is
           not in the places you would expect it. */}

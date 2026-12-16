@@ -21,6 +21,7 @@ const CALLS: [string, Record<string, unknown>][] = [
   ["track_time", { task_id: "t", action: "stop" }],
   ["track_time", { task_id: "t", action: "set", minutes: 5 }],
   ["complete_all_subtasks", { task_id: "t" }],
+  ["make_step_a_subtask", { task_id: "t", subtask_id: "s" }],
   ["reorder", { what: "tasks", ids: ["t"] }],
   ["reorder", { what: "projects", ids: ["p"] }],
   ["reorder", { what: "filters", ids: ["f"] }],

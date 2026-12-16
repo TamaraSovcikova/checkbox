@@ -87,7 +87,7 @@ describe("child cards", () => {
 
   it("cannot form a loop, sit under themselves, or sit under a stranger's task", async () => {
     add("theirs", { user_id: B });
-    expect(await say("update_task", { id: "parent", parent_task_id: "child" })).toContain("under itself");
+    expect(await say("update_task", { id: "parent", parent_task_id: "child" })).toContain("cannot");
     expect(await say("update_task", { id: "child", parent_task_id: "child" })).toContain("under itself");
     expect(await say("update_task", { id: "child", parent_task_id: "theirs" })).toContain("not found");
     expect(row("parent").parent_task_id).toBeNull();
@@ -219,5 +219,45 @@ describe("the newer tools", () => {
   it("the internal routes still refuse a call with no token", async () => {
     const res = await INTERNAL.request("/api/pins", {}, env());
     expect(res.status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe("subtasks, one level deep", () => {
+  beforeEach(() => {
+    add("trip", { seq: 10, area_id: null });
+    add("book", { seq: 11, parent_task_id: "trip" });
+    add("other", { seq: 12 });
+  });
+
+  it("a subtask holds no subtasks, and a task with subtasks goes under nothing", async () => {
+    expect(await say("update_task", { id: "other", parent_task_id: "book" })).toContain(
+      "cannot have subtasks of its own"
+    );
+    expect(await say("update_task", { id: "trip", parent_task_id: "other" })).toContain(
+      "with subtasks cannot become a subtask"
+    );
+    expect(row("other").parent_task_id).toBeNull();
+  });
+
+  it("turns a step into a subtask with its title, date and priority", async () => {
+    raw.prepare(
+      "INSERT INTO subtasks (id, task_id, title, due_date, priority) VALUES ('s', 'trip', 'Call the hotel', '2030-01-02', 2)"
+    ).run();
+    const made = await ask("make_step_a_subtask", { task_id: "trip", subtask_id: "s" });
+    expect(row(made.id)).toMatchObject({
+      title: "Call the hotel",
+      due_date: "2030-01-02",
+      priority: 2,
+      parent_task_id: "trip",
+      status: "todo",
+    });
+    expect(row(made.id).seq).toBeGreaterThan(12);
+    expect(raw.prepare("SELECT COUNT(*) n FROM subtasks").get()).toEqual({ n: 0 });
+  });
+
+  it("a step on a subtask becomes its sibling", async () => {
+    raw.prepare("INSERT INTO subtasks (id, task_id, title) VALUES ('s2', 'book', 'Pay the deposit')").run();
+    const made = await ask("make_step_a_subtask", { task_id: "book", subtask_id: "s2" });
+    expect(row(made.id).parent_task_id).toBe("trip");
   });
 });

@@ -61,13 +61,16 @@ import {
   ParkIcon,
   CheckIcon,
   NavigateIcon,
+  SubtaskIcon,
 } from "../lib/icons";
 import { TimeTracker } from "./TimeTracker";
 import { BlockedEditor } from "./DependencyEditor";
 import { RelatedEditor } from "./RelatedEditor";
+import { PartOf, SubtaskCards } from "./SubtaskCards";
 import { SectionPicker } from "./SectionPicker";
 import { AttachmentList } from "./AttachmentList";
 import { useSnoozeTask } from "../lib/queries";
+import { useQueryClient } from "@tanstack/react-query";
 
 // A subtask's title: full text always visible (wraps, never truncates) and
 // editable in place. Click, type, blur to save. It was a truncated read-only
@@ -558,6 +561,7 @@ export function TaskSheet({
   // "Keep as text": disables capture-parsing for subtasks typed in this sheet.
   const [rawSub, setRawSub] = useState(false);
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
+  const qc = useQueryClient();
   const [optional, setOptional] = useState(false);
   const [whenever, setWhenever] = useState(false);
   const [parkReason, setParkReason] = useState("");
@@ -648,6 +652,15 @@ export function TaskSheet({
 
   // Edit a subtask's due date or priority. Optimistic: patch local state, then
   // persist. null clears the field.
+  // A step that has grown into real work becomes a subtask (SubtaskCards).
+  async function promoteSub(id: string) {
+    if (!task) return;
+    setSubtasks((s) => s.filter((x) => x.id !== id));
+    const made = await api.promoteSubtask(task.id, id);
+    qc.invalidateQueries();
+    toast(`Now a subtask: ${made.seq != null ? taskCode(made.seq) : made.title}`);
+  }
+
   async function editSub(id: string, patch: Partial<Subtask>) {
     if (!task) return;
     setSubtasks((s) => s.map((x) => (x.id === id ? { ...x, ...patch } : x)));
@@ -900,6 +913,7 @@ export function TaskSheet({
             </div>
 
             {/* ── Always open: identity + the work ──────────────────────── */}
+            <PartOf task={task} />
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -1197,6 +1211,8 @@ export function TaskSheet({
               </button>
             )}
 
+            <SubtaskCards task={task} />
+
             {/* Steps. 11% of tasks have any, and the rest were paying a heading,
                 a progress bar, a text input and an Add button to say so. No
                 steps means one dashed chip, which opens the input. */}
@@ -1212,7 +1228,7 @@ export function TaskSheet({
             ) : (
             <div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-muted">Subtasks</span>
+                <span className="text-xs text-muted">Checklist</span>
                 {subtasks.length > 0 && (
                   <span className="text-[11px] text-subtle">
                     {subDone}/{subtasks.length}
@@ -1273,8 +1289,16 @@ export function TaskSheet({
                       onChange={(v) => editSub(s.id, { due_date: v })}
                     />
                     <button
+                      onClick={() => promoteSub(s.id)}
+                      aria-label="Make this step a subtask"
+                      title="Make it a subtask: a full task with its own code and page"
+                      className="hidden shrink-0 text-subtle hover:text-primary group-hover:block"
+                    >
+                      <SubtaskIcon className="h-3.5 w-3.5" />
+                    </button>
+                    <button
                       onClick={() => deleteSub(s.id)}
-                      aria-label="Delete subtask"
+                      aria-label="Delete step"
                       className="hidden shrink-0 text-subtle hover:text-danger group-hover:block"
                     >
                       <TrashIcon className="h-3.5 w-3.5" />
@@ -1288,7 +1312,7 @@ export function TaskSheet({
                   onChange={(e) => setNewSub(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && addSub()}
                   autoFocus={addingSub && subtasks.length === 0}
-                  placeholder="Add subtask, e.g. 'post the form fri p1'"
+                  placeholder="Add a step, e.g. 'post the form fri p1'"
                   className="h-9 flex-1 rounded-md border border-input bg-surface px-3 text-sm text-foreground outline-none focus:border-primary"
                 />
                 <Button variant="secondary" size="sm" onClick={addSub}>

@@ -978,6 +978,48 @@ tasks.patch("/:id/subtasks/:subId", async (c) => {
   return c.json({ ok: true });
 });
 
+// Turn a checklist step into a subtask: a full task under the same parent, with
+// the step's title, date and priority. A step on a subtask becomes a sibling,
+// since subtasks hold no subtasks of their own (lib/parent).
+tasks.post("/:id/subtasks/:subId/promote", async (c) => {
+  const userId = await getUserId(c);
+  const taskId = c.req.param("id");
+  const t = await c.env.DB.prepare(
+    "SELECT parent_task_id, area_id, project_id FROM tasks WHERE id = ? AND user_id = ?"
+  )
+    .bind(taskId, userId)
+    .first<{ parent_task_id: string | null; area_id: string | null; project_id: string | null }>();
+  if (!t) return c.json({ error: "not found" }, 404);
+  const step = await c.env.DB.prepare("SELECT * FROM subtasks WHERE id = ? AND task_id = ?")
+    .bind(c.req.param("subId"), taskId)
+    .first<{ id: string; title: string; done: number; due_date: string | null; priority: number | null }>();
+  if (!step) return c.json({ error: "not found" }, 404);
+  const id = uuid();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO tasks (id, user_id, title, status, completed_at, due_date, priority,
+                          area_id, project_id, parent_task_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      id,
+      userId,
+      step.title,
+      step.done ? "done" : "todo",
+      step.done ? now() : null,
+      step.due_date,
+      step.priority ?? 4,
+      t.area_id,
+      t.project_id,
+      t.parent_task_id ?? taskId
+    ),
+    c.env.DB.prepare("DELETE FROM subtasks WHERE id = ? AND task_id = ?").bind(step.id, taskId),
+  ]);
+  const row = await c.env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(id).first();
+  const [task] = await hydrateTasks(c.env.DB, [row as Record<string, unknown>]);
+  if (step.due_date) c.executionCtx?.waitUntil(pushTaskToGcal(c.env, id, userId).catch(console.error));
+  return c.json(task, 201);
+});
+
 // Tick every remaining subtask at once. Backs the "complete them all" branch of
 // the unfinished-subtasks warning, so finishing a parent is one round trip
 // instead of one PATCH per subtask.

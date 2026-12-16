@@ -170,6 +170,8 @@ export const api = {
     httpMutate("POST", `/api/tasks/${id}/links`, { linked_id }),
   unlinkTask: (id: string, linkedId: string) =>
     httpMutate("DELETE", `/api/tasks/${id}/links/${linkedId}`),
+  promoteSubtask: (taskId: string, subId: string) =>
+    httpMutate<Task>("POST", `/api/tasks/${taskId}/subtasks/${subId}/promote`, {}),
   addSubtask: (
     taskId: string,
     title: string,

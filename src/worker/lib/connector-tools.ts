@@ -191,6 +191,18 @@ export const CONNECTOR_TOOLS: ConnectorTool[] = [
     run: async (a, { call }) => out(await call("POST", `/tasks/${enc(a.task_id)}/subtasks/complete-all`)),
   },
   {
+    name: "make_step_a_subtask",
+    description:
+      "Turn a checklist step into a subtask: a full task under the same parent, with its own code, keeping the step's title, date and priority. A step on a subtask becomes a sibling, since subtasks hold none of their own. Use when a step has grown into real work.",
+    inputSchema: {
+      type: "object",
+      properties: { task_id: str, subtask_id: str },
+      required: ["task_id", "subtask_id"],
+    },
+    run: async (a, { call }) =>
+      out(await call("POST", `/tasks/${enc(a.task_id)}/subtasks/${enc(a.subtask_id)}/promote`)),
+  },
+  {
     name: "reorder",
     description:
       "Set the manual order of tasks, projects, saved filters, areas, cadence trackers or cards. Pass the ids in the order wanted.",
