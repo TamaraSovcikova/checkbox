@@ -257,6 +257,8 @@ export interface FilterQuery {
   // "any": a saved filter is a working list, and silently including set-aside
   // work in one would undo the point of parking.
   parked?: TriState;
+  // Any date at all: due, planned, time block or checkpoint (shared/noDate).
+  dated?: TriState;
 }
 
 export interface SavedFilter {
@@ -554,6 +556,8 @@ export interface WeeklyReview {
   parked_to_review?: { id: string; title: string; park_reason: string | null; review_on: string }[];
   // Open cards whose parent is finished (shared/leftBehind).
   left_behind?: { id: string; title: string; parent_title: string }[];
+  // Filed, open and undated: on no page but their area's (shared/noDate).
+  no_date?: { id: string; title: string; place: string | null }[];
   by_area: { area: string; completed: number }[];
 }
 

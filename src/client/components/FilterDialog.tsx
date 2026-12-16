@@ -68,7 +68,7 @@ export function FilterDialog({
       if (q.planned_to) clean.planned_to = q.planned_to;
     }
     if (q.status && q.status !== "open") clean.status = q.status;
-    for (const k of ["whenever", "optional", "recurring", "blocked"] as const) {
+    for (const k of ["whenever", "optional", "recurring", "blocked", "dated"] as const) {
       const v = q[k];
       if (v && v !== "any") clean[k] = v;
     }
@@ -246,6 +246,17 @@ export function FilterDialog({
                     ["any", "Any"],
                     ["yes", "Only blocked"],
                     ["no", "Not blocked"],
+                  ]}
+                />
+              </Field>
+              <Field label="Any date">
+                <Select
+                  value={q.dated ?? "any"}
+                  onChange={(v) => set({ dated: v as TriState })}
+                  options={[
+                    ["any", "Any"],
+                    ["no", "No date at all"],
+                    ["yes", "Has a date"],
                   ]}
                 />
               </Field>

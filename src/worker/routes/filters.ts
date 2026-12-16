@@ -3,6 +3,7 @@ import { type Bindings, getUserId, uuid } from "../db";
 import { hydrateTasks } from "./_hydrate";
 import { todayFor } from "../lib/tz";
 import { addDaysIso } from "../../shared/tz";
+import { UNDATED } from "../../shared/noDate";
 
 export const filters = new Hono<{ Bindings: Bindings }>();
 
@@ -19,7 +20,7 @@ export const filters = new Hono<{ Bindings: Bindings }>();
 //   dates       all | any: how the two DATE conditions combine with EACH OTHER.
 //               Everything else in the query stays ANDed.
 //   status      open | done | any   (default open)
-//   whenever / optional / recurring / blocked
+//   whenever / optional / recurring / blocked / dated (has any date at all)
 //               any | yes | no
 type DateFilter =
   | "any"
@@ -50,6 +51,7 @@ type FilterQuery = {
   recurring?: TriState;
   blocked?: TriState;
   parked?: TriState;
+  dated?: TriState;
 };
 
 
@@ -249,6 +251,10 @@ export async function runFilterQuery(
   };
   flagWhere("whenever", query.whenever);
   flagWhere("optional", query.optional);
+
+  // No date of any kind (shared/noDate), or at least one.
+  if (query.dated === "no") where.push(`(${UNDATED})`);
+  else if (query.dated === "yes") where.push(`NOT (${UNDATED})`);
 
   // Parked defaults to EXCLUDED rather than to "any", unlike every other filter
   // field. A saved filter is a working list, and parking exists to keep set-aside

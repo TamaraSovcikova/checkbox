@@ -25,6 +25,7 @@ import {
 import { CONNECTOR_TOOLS, makeAppCall, problem, type AppCall } from "../lib/connector-tools";
 import { PARKED_DUE_SQL } from "../../shared/park";
 import { LEFT_BEHIND_SQL } from "../../shared/leftBehind";
+import { NO_DATE_SQL } from "../../shared/noDate";
 import { runFilterQuery } from "./filters";
 import {
   taskCode,
@@ -846,6 +847,11 @@ export const TOOLS = [
               enum: ["any", "overdue", "today", "week", "month", "range", "none"],
               description:
                 "week/month are ROLLING windows from today (next 7 / next 30 days), not calendar weeks or months. `range` reads due_from/due_to.",
+            },
+            dated: {
+              type: "string",
+              enum: ["any", "yes", "no"],
+              description: "`no`: no date of any kind (due, planned, time block or checkpoint). `yes`: at least one.",
             },
             due_from: { type: "string", description: "YYYY-MM-DD, inclusive. Range mode only." },
             due_to: { type: "string", description: "YYYY-MM-DD, inclusive. Range mode only." },
@@ -1875,9 +1881,10 @@ async function handleTool(
       weekAhead.setDate(weekAhead.getDate() + 7);
       const weekAheadStr = weekAhead.toISOString().slice(0, 10);
 
-      const [parkedRes, leftRes, completedRes, slippedRes, upcomingRes] = await Promise.all([
+      const [parkedRes, leftRes, noDateRes, completedRes, slippedRes, upcomingRes] = await Promise.all([
         db.prepare(PARKED_DUE_SQL).bind(userId, today).all(),
         db.prepare(LEFT_BEHIND_SQL).bind(userId).all(),
+        db.prepare(NO_DATE_SQL).bind(userId, today).all(),
         db.prepare(
           `SELECT id, title, priority, completed_at FROM tasks
            WHERE user_id = ? AND status = 'done' AND completed_at >= ?
@@ -1909,6 +1916,8 @@ async function handleTool(
         parked_to_review: decorate(parkedRes.results as Record<string, unknown>[], base),
         // Still open though the task they sit under is finished: ask about them.
         left_behind: decorate(leftRes.results as Record<string, unknown>[], base),
+        // Filed and open with no date of any kind: only their area's page shows them.
+        no_date: decorate(noDateRes.results as Record<string, unknown>[], base),
       });
     }
 

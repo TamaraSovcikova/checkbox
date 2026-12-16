@@ -101,6 +101,25 @@ export function ReviewPage() {
             </ReviewCard>
           )}
 
+          {!!data.no_date?.length && (
+            <ReviewCard title="No date">
+              <p className="text-sm text-muted">
+                Open, with no date, so they only show on their area's page. Give each a
+                date, mark it whenever, park it or delete it.
+              </p>
+              <ul className="mt-3 space-y-2 border-t border-border/60 pt-3">
+                {data.no_date.map((t) => (
+                  <li key={t.id} className="text-sm leading-snug">
+                    <Link to={`/task/${t.id}`} className="text-foreground hover:text-primary">
+                      {t.title}
+                    </Link>
+                    {t.place && <span className="block text-xs text-subtle">{t.place}</span>}
+                  </li>
+                ))}
+              </ul>
+            </ReviewCard>
+          )}
+
           <ReviewCard title="Progress">
             <StatsWidget />
           </ReviewCard>

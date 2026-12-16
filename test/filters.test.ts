@@ -405,3 +405,18 @@ describe("the old filters still work beside the new ones", () => {
     ]);
   });
 });
+
+describe("filters by whether a task has any date", () => {
+  beforeEach(() => {
+    task("bare");
+    task("due", { due: YESTERDAY });
+    raw.prepare("INSERT INTO tasks (id, user_id, title, status, planned_date) VALUES ('planned', ?, 'planned', 'todo', '2030-01-01')").run(USER);
+    raw.prepare("INSERT INTO tasks (id, user_id, title, status, checkpoint_next) VALUES ('pulse', ?, 'pulse', 'todo', '2030-01-01')").run(USER);
+  });
+
+  it("finds the ones with no date of any kind", () =>
+    expect(run({ dated: "no" })).resolves.toEqual(["bare"]));
+
+  it("and the ones with at least one", async () =>
+    expect((await run({ dated: "yes" })).sort()).toEqual(["due", "planned", "pulse"]));
+});

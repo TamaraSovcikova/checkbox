@@ -100,3 +100,15 @@ describe("cards under a finished card", () => {
     expect(under.map((x) => x.id)).toEqual(["s", "a"]);
   });
 });
+
+describe("the weekly review's no-date list", () => {
+  it("names filed, open tasks with no date, and nothing else", async () => {
+    add("filed", { area_id: "home", seq: 7 });
+    add("dated", { area_id: "home", due_date: brussels(2) });
+    add("loose");
+    add("later", { area_id: "home", whenever: 1 });
+    add("aside", { area_id: "home", parked_at: `${brussels(-1)}T09:00:00.000Z` });
+    const r = JSON.parse(await say("weekly_review"));
+    expect(r.no_date.map((t: any) => [t.id, t.place])).toEqual([["filed", "Home"]]);
+  });
+});
