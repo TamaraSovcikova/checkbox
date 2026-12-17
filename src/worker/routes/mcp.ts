@@ -267,7 +267,8 @@ export const TOOLS = [
   {
     name: "complete_task",
     description:
-      "Mark a task done (or un-done with done=false). Names any task this unblocks and changes nothing on it: offer it for today, and set planned_date only if the user says yes.",
+      "Mark a task done (or un-done with done=false). Names any task this unblocks and changes nothing on it: offer it for today, and set planned_date only if the user says yes. " +
+      "Also names any checklist steps still unticked and any cards still open under it: ask the user what to do with them before ending your turn, never leave them unmentioned.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1163,12 +1164,20 @@ const freedNote = (freed?: { title: string; seq: number | null }[]) =>
     : "";
 
 // Finishing a card does not finish the cards under it, so they are said out loud.
-const underNote = (open?: { title: string; seq: number | null }[]) =>
-  open?.length
+// Finishing a task never touches what is left under it. Both kinds are named so
+// the session asks the user, which is the question the app's own Complete asks.
+const underNote = (
+  open?: { title: string; seq: number | null }[],
+  steps?: { title: string }[]
+) =>
+  (open?.length
     ? ` Still open under it: ${open
         .map((t) => `${t.title}${t.seq ? ` (${taskCode(t.seq)})` : ""}`)
         .join(", ")}. Ask whether to finish, keep or delete ${open.length === 1 ? "it" : "them"}.`
-    : "";
+    : "") +
+  (steps?.length
+    ? ` Checklist steps still unticked: ${steps.map((s) => s.title).join("; ")}. Ask the user whether to tick ${steps.length === 1 ? "it" : "them all"} (complete_all_subtasks) or leave ${steps.length === 1 ? "it" : "them"} open; do not decide for them.`
+    : "");
 
 async function handleTool(
   name: string,
@@ -1341,11 +1350,10 @@ async function handleTool(
       let note = "";
       // Finishing (or reopening) a task does more than change a word, so it also
       // goes the way the app's own circle does.
+      // The app's PATCH now does the finishing itself (lib: setDone in routes/tasks),
+      // so the note only has to read what it reports.
       if (body.status != null && (body.status === "done") !== (before.status === "done")) {
-        const f = await finish(id, body.status === "done");
-        if (!f.ok) return text(problem(f));
-        if (body.status === "doing") await call("PATCH", `/tasks/${id}`, { status: "doing" });
-        note += freedNote(f.data?.unblocked) + underNote(f.data?.open_children);
+        note += freedNote(r.data?.unblocked) + underNote(r.data?.open_children, r.data?.open_steps);
       }
       // Said out loud, because losing a deadline is not something a tool should
       // do quietly just because a flag implied it.
@@ -1373,7 +1381,7 @@ async function handleTool(
         `Task ${id} marked ${done ? "done" : "todo"}.` +
           (done && t.recurrence ? " It repeats: the next occurrence returns tomorrow morning." : "") +
           freedNote(r.data?.unblocked) +
-          underNote(r.data?.open_children)
+          underNote(r.data?.open_children, r.data?.open_steps)
       );
     }
 

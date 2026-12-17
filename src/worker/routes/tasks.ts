@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { type Bindings, getUserId, now, uuid } from "../db";
 import { hydrateTasks } from "./_hydrate";
 import { pushTaskToGcal, deleteTaskGcalEvent } from "../lib/sync";
@@ -328,6 +328,19 @@ tasks.patch("/:id", async (c) => {
   // fires when the body actually names a project, so a title-only PATCH is
   // untouched.
   await enforceProjectArea(c.env.DB, userId, b);
+  // Crossing done goes through setDone, exactly like the Complete button.
+  let doneResult: Awaited<ReturnType<typeof setDone>> | null = null;
+  if (typeof b.status === "string") {
+    const cur = await c.env.DB.prepare("SELECT status FROM tasks WHERE id = ? AND user_id = ?")
+      .bind(id, userId)
+      .first<{ status: string }>();
+    const toDone = b.status === "done";
+    if (cur && toDone !== (cur.status === "done")) {
+      doneResult = await setDone(c, userId, id, toDone);
+      // setDone leaves a reopened task at todo; any other status is applied below.
+      if (toDone || b.status === "todo") delete b.status;
+    }
+  }
   const fields = WRITABLE.filter((f) => f in b);
   if (fields.length) {
     let set = fields.map((f) => `${f} = ?`).join(", ");
@@ -371,6 +384,13 @@ tasks.patch("/:id", async (c) => {
       pushTaskToGcal(c.env, id, userId).catch(console.error)
     );
   }
+  if (doneResult)
+    return c.json({
+      ...(task as object),
+      unblocked: doneResult.unblocked,
+      open_children: doneResult.open_children,
+      open_steps: doneResult.open_steps,
+    });
   return c.json(task);
 });
 
@@ -385,6 +405,20 @@ tasks.post("/:id/complete", async (c) => {
   const userId = await getUserId(c);
   const id = c.req.param("id");
   const done = c.req.query("done") !== "0";
+  return c.json(await setDone(c, userId, id, done));
+});
+
+// The one way a task goes to done or comes back. The complete route uses it, and
+// so does PATCH when its body changes status across done: that path used to write
+// the word "done" alone, leaving no finish date, no calendar clean-up and no
+// mention of the steps still open, which is how finished tasks ended up holding
+// unticked checklists nobody was asked about.
+async function setDone(
+  c: Context<{ Bindings: Bindings }>,
+  userId: string,
+  id: string,
+  done: boolean
+) {
 
   // Recurring tasks COMPLETE like any other now: crossed out in today's Done,
   // counted by the stats, resting until the 06:00 sweep (lib/resurrect) wakes
@@ -468,8 +502,20 @@ tasks.post("/:id/complete", async (c) => {
       ).results
     : [];
 
-  return c.json({ ok: true, recurred: false, unblocked, open_children: openChildren });
-});
+  // Checklist steps left unticked are named too, so whoever finished the task
+  // (a person, or a session through the connector) can ask about them.
+  const openSteps = done
+    ? (
+        await c.env.DB.prepare(
+          "SELECT id, title FROM subtasks WHERE task_id = ? AND done = 0 ORDER BY position"
+        )
+          .bind(id)
+          .all<{ id: string; title: string }>()
+      ).results
+    : [];
+
+  return { ok: true, recurred: false, unblocked, open_children: openChildren, open_steps: openSteps };
+}
 
 // Skip one occurrence of a recurring task: advance the due date to the next
 // occurrence WITHOUT completing anything. Skipping consumes an occurrence, so

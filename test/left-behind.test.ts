@@ -112,3 +112,42 @@ describe("the weekly review's no-date list", () => {
     expect(r.no_date.map((t: any) => [t.id, t.place])).toEqual([["filed", "Home"]]);
   });
 });
+
+describe("checklist steps left unticked when a task is finished", () => {
+  beforeEach(() => {
+    add("trip", { seq: 7 });
+    raw.exec(`INSERT INTO subtasks (id, task_id, title, done, position) VALUES
+      ('s1', 'trip', 'pack the bag', 0, 0),
+      ('s2', 'trip', 'book the train', 0, 1),
+      ('s3', 'trip', 'check the forecast', 1, 2);`);
+  });
+
+  it("are named by complete_task, with the question to ask", async () => {
+    const said = await say("complete_task", { id: "trip" });
+    expect(said).toContain("Checklist steps still unticked: pack the bag; book the train.");
+    expect(said).toContain("Ask the user whether to tick them all");
+    expect(said).not.toContain("check the forecast");
+  });
+
+  it("are named when update_task sets status done, which also records when", async () => {
+    const said = await say("update_task", { id: "trip", status: "done" });
+    expect(said).toContain("Checklist steps still unticked: pack the bag; book the train.");
+    expect(raw.prepare("SELECT completed_at FROM tasks WHERE id = 'trip'").get()).toMatchObject({
+      completed_at: expect.any(String),
+    });
+  });
+
+  it("are not mentioned once they are all ticked", async () => {
+    raw.exec("UPDATE subtasks SET done = 1");
+    expect(await say("complete_task", { id: "trip" })).not.toContain("unticked");
+  });
+
+  it("setting status straight to todo clears the finish date again", async () => {
+    await say("update_task", { id: "trip", status: "done" });
+    await say("update_task", { id: "trip", status: "todo" });
+    expect(raw.prepare("SELECT status, completed_at FROM tasks WHERE id = 'trip'").get()).toEqual({
+      status: "todo",
+      completed_at: null,
+    });
+  });
+});
