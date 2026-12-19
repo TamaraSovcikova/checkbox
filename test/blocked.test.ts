@@ -24,7 +24,7 @@ describe("blocked helpers", () => {
     const t = task({ depends_on: [{ id: "a", title: "A", status: "todo" }] });
     expect(openBlockerCount(t)).toBe(1);
     expect(isBlocked(t, TODAY)).toBe(true);
-    expect(blockedLabel(t, TODAY)).toBe("1 blocker");
+    expect(blockedLabel(t, TODAY)).toBe("by 1");
   });
 
   it("a done dependency does not block", () => {

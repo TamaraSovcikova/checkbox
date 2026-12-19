@@ -18,12 +18,14 @@ function StageColumn({
   stage,
   label,
   tasks,
+  empty,
   onOpen,
   selectionFor,
 }: {
   stage: TaskStatus;
   label: string;
   tasks: Task[];
+  empty: string;
   onOpen: (t: Task) => void;
   selectionFor: (t: Task) => RowSelection;
 }) {
@@ -53,7 +55,7 @@ function StageColumn({
       ))}
       {tasks.length === 0 && (
         <p className="px-1 py-6 text-center text-[11px] text-subtle">
-          Drop a task here
+          {empty}
         </p>
       )}
     </div>
@@ -64,7 +66,15 @@ function StageColumn({
 // today, split into three draggable columns. `open` are the todo/doing tasks
 // from the Today view; `done` are today's completed tasks (a separate view, so
 // the Done column stays populated even though Today excludes done tasks).
-export function TodayBoard({ open, done }: { open: Task[]; done: Task[] }) {
+export function TodayBoard({
+  open,
+  done,
+  filtered = false,
+}: {
+  open: Task[];
+  done: Task[];
+  filtered?: boolean; // some open tasks are hidden, so an empty column says so
+}) {
   const { open: openTask } = useTaskUI();
   const byStage: Record<TaskStatus, Task[]> = {
     todo: open.filter((t) => t.status !== "doing"),
@@ -83,6 +93,7 @@ export function TodayBoard({ open, done }: { open: Task[]; done: Task[] }) {
           stage={stage}
           label={label}
           tasks={byStage[stage]}
+          empty={filtered && stage !== "done" ? "No tasks match your filter" : "Drop a task here"}
           onOpen={openTask}
           selectionFor={selectionFor}
         />

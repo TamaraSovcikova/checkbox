@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Task } from "../../shared/types";
 import { useAreas, useProjects, useViewPrefs } from "../lib/queries";
 import { recurrenceLabel } from "../../shared/recurrence";
@@ -10,7 +11,14 @@ import { isDormant } from "../lib/recurring";
 import { openUnlocks } from "../../shared/flow";
 import { dueLabel, isOverdue, parkedAgo } from "../lib/due";
 import { useToggleToday } from "../lib/use-toggle-today";
-import { isBlocked, blockedLabel, waitingChip } from "../lib/blocked";
+import {
+  isBlocked,
+  blockedLabel,
+  openBlockerCount,
+  openBlockers,
+  waitingChip,
+} from "../lib/blocked";
+import { useHighlight, type HighlightKind } from "../lib/highlight";
 import {
   RepeatIcon,
   BlockedIcon,
@@ -121,6 +129,53 @@ export function TodayToggle({
       )}
     >
       <TodayIcon className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+// A chip about another task. Where the page can highlight (Today) it is a button
+// that shows which; everywhere else it is the plain text it always was.
+function LinkChip({
+  task,
+  kind,
+  className,
+  title,
+  children,
+}: {
+  task: Task;
+  kind: HighlightKind | null;
+  className: string;
+  title: string;
+  children: ReactNode;
+}) {
+  const h = useHighlight();
+  if (!h || !kind)
+    return (
+      <span className={cn("inline-flex items-center gap-0.5", className)} title={title}>
+        {children}
+      </span>
+    );
+  const on = h.picked?.id === task.id && h.picked.kind === kind;
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      title={title}
+      // The card is a drag surface that also opens on click; the chip is neither.
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        h.toggle({ id: task.id, kind });
+      }}
+      className={cn(
+        "relative inline-flex items-center gap-0.5 rounded border px-1 py-0.5 transition-colors before:absolute before:-inset-1.5 before:content-['']",
+        on
+          ? "border-primary bg-primary text-[var(--primary-foreground)]"
+          : "border-border bg-surface-2 text-foreground hover:border-primary"
+      )}
+    >
+      {children}
     </button>
   );
 }
@@ -281,15 +336,17 @@ export function TaskMeta({
           Doing the warm-up today is also what unblocks tomorrow's invites,
           and the row should say so without a trip to the Flow tab. */}
       {!done && openUnlocks(task).length > 0 && (
-        <span
-          className="inline-flex items-center gap-0.5 text-muted"
+        <LinkChip
+          task={task}
+          kind="unlocks"
+          className="text-muted"
           title={`Unlocks: ${openUnlocks(task)
             .map((d) => d.title)
             .join(", ")}`}
         >
           <FlowIcon className="h-3 w-3" />
           unlocks {openUnlocks(task).length}
-        </span>
+        </LinkChip>
       )}
       {/* Related tasks. A count, not a list: the point of a link is that the
           other task exists, and the titles are one hover (or one click into the
@@ -315,13 +372,22 @@ export function TaskMeta({
         </span>
       )}
       {blocked && (
-        <span
-          className="inline-flex items-center gap-0.5 rounded bg-surface-2 px-1 py-0.5 text-subtle"
-          title={`Blocked ${blockedText ?? ""}`.trim()}
+        <LinkChip
+          task={task}
+          // Blocked only by a date: there is no card to point at.
+          kind={openBlockerCount(task) > 0 ? "blockers" : null}
+          className="rounded bg-surface-2 px-1 py-0.5 text-subtle"
+          title={
+            openBlockerCount(task) > 0
+              ? `Waiting for: ${openBlockers(task)
+                  .map((d) => d.title)
+                  .join(", ")}`
+              : `Blocked ${blockedText ?? ""}`.trim()
+          }
         >
           <BlockedIcon className="h-3 w-3" />
           {blockedText ? `blocked ${blockedText}` : "blocked"}
-        </span>
+        </LinkChip>
       )}
       {/* Waiting on an external event. Quiet while the expected date holds;
           warning-toned "chase" once it has passed, because then the useful

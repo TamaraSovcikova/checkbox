@@ -53,14 +53,14 @@ export async function hydrateTasks(
     // t.due_date rides along so a blocked task can SAY when its blocker is owed.
     // Her words: "I always have to open the blocked tasks, read them, see when
     // they are due". The date was one join away the whole time.
-    (ph) => `SELECT d.task_id, d.depends_on_id, t.title, t.status, t.due_date
+    (ph) => `SELECT d.task_id, d.depends_on_id, t.seq, t.title, t.status, t.due_date
        FROM task_dependencies d JOIN tasks t ON t.id = d.depends_on_id
        WHERE d.task_id IN (${ph})`
   );
   const blkRows = await chunkedIn(
     db,
     ids,
-    (ph) => `SELECT d.depends_on_id AS blocker_id, d.task_id, t.title, t.status
+    (ph) => `SELECT d.depends_on_id AS blocker_id, d.task_id, t.seq, t.title, t.status
        FROM task_dependencies d JOIN tasks t ON t.id = d.task_id
        WHERE d.depends_on_id IN (${ph})`
   );
@@ -116,6 +116,7 @@ export async function hydrateTasks(
     const arr = depsByTask.get(r.task_id as string) ?? [];
     arr.push({
       id: r.depends_on_id,
+      seq: r.seq ?? null,
       title: r.title,
       status: r.status,
       due_date: r.due_date ?? null,
@@ -125,7 +126,7 @@ export async function hydrateTasks(
   const blocksByTask = new Map<string, unknown[]>();
   for (const r of blkRows as Record<string, unknown>[]) {
     const arr = blocksByTask.get(r.blocker_id as string) ?? [];
-    arr.push({ id: r.task_id, title: r.title, status: r.status });
+    arr.push({ id: r.task_id, seq: r.seq ?? null, title: r.title, status: r.status });
     blocksByTask.set(r.blocker_id as string, arr);
   }
 

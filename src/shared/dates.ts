@@ -231,3 +231,28 @@ export function applyDateClearsWhenever(
   if (!setting) return { body, unflagged: false };
   return { body: { ...body, whenever: 0 }, unflagged: true };
 }
+
+// A snooze never runs past the deadline.
+//
+// A task due the 18th and snoozed to the 25th used to sit out its own deadline in
+// silence. The snooze is shortened to the deadline when it is written, so every
+// view needs only the one rule it already has (hidden while snoozed_until is
+// ahead), and the date on screen is the day the task really comes back.
+//
+// Only a deadline still ahead counts. Snoozing a task that is due today or
+// already late is a decision made with the deadline in view (it is also what
+// "Remove from Today" does), so it stands. Moving the deadline under a standing
+// snooze shortens the snooze the same way.
+export function snoozeToDeadline(
+  body: Record<string, unknown>,
+  cur: { due_date?: unknown; snoozed_until?: unknown },
+  today: string
+): { snoozed_until?: string } {
+  const due = "due_date" in body ? body.due_date : cur.due_date;
+  const until = "snoozed_until" in body ? body.snoozed_until : cur.snoozed_until;
+  if (typeof due !== "string" || typeof until !== "string" || until <= due) return {};
+  const setsSnooze = "snoozed_until" in body && body.snoozed_until !== cur.snoozed_until;
+  const movesDeadline = "due_date" in body && body.due_date !== cur.due_date;
+  if (setsSnooze) return due > today ? { snoozed_until: due } : {};
+  return movesDeadline ? { snoozed_until: due } : {};
+}

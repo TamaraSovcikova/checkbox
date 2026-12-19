@@ -89,7 +89,7 @@ export default function App() {
           <Routes>
             <Route element={<AppShell />}>
               <Route index element={<Navigate to="/today" replace />} />
-              <Route path="today" element={<ViewPage name="today" />} />
+              <Route path="today" element={<ViewPage key="today" name="today" />} />
               <Route path="upcoming" element={<ViewPage name="upcoming" />} />
               <Route path="overdue" element={<ViewPage name="overdue" />} />
               <Route path="backlog" element={<ViewPage name="backlog" />} />

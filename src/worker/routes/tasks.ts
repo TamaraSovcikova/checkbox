@@ -6,6 +6,7 @@ import { logTrackerForTask, unlogTrackerForTask } from "../lib/trackers";
 import { enforceProjectArea } from "../lib/section";
 import { nextDueDate, rollDecision } from "../../shared/recurrence";
 import {
+  snoozeToDeadline,
   checkDateFields,
   checkDate,
   applyWheneverRule,
@@ -268,6 +269,8 @@ tasks.post("/", async (c) => {
   Object.assign(b, dated.value);
   Object.assign(b, normalizeFlags(b));
   Object.assign(b, applyWheneverRule(b).body);
+  if (b.snoozed_until)
+    Object.assign(b, snoozeToDeadline(b, {}, await todayFor(c.env.DB, userId)));
   if ("parked_at" in b) Object.assign(b, applyParkRule(b, await todayFor(c.env.DB, userId)));
   // A task in a project belongs to that project's area, whatever the caller said.
   await enforceProjectArea(c.env.DB, userId, b);
@@ -323,6 +326,14 @@ tasks.patch("/:id", async (c) => {
     // ...and the other direction: a task being given a date is no longer one
     // that will never have one.
     Object.assign(b, applyDateClearsWhenever(b, cur ?? {}).body);
+  }
+  if ("snoozed_until" in b || "due_date" in b) {
+    const cur = await c.env.DB.prepare(
+      "SELECT due_date, snoozed_until FROM tasks WHERE id = ? AND user_id = ?"
+    )
+      .bind(id, userId)
+      .first<Record<string, unknown>>();
+    Object.assign(b, snoozeToDeadline(b, cur ?? {}, await todayFor(c.env.DB, userId)));
   }
   // Moving a task into a project moves it into that project's area too. Only
   // fires when the body actually names a project, so a title-only PATCH is
@@ -768,7 +779,8 @@ tasks.post("/restore", async (c) => {
 
 // --- snooze / defer ---
 // Hide a task from the active views until `until` (YYYY-MM-DD). `until: null`
-// clears the snooze and re-surfaces it immediately.
+// clears the snooze and re-surfaces it immediately. A day past the deadline is
+// shortened to it, and the reply carries the day that was stored.
 tasks.post("/:id/snooze", async (c) => {
   const userId = await getUserId(c);
   const id = c.req.param("id");
@@ -777,12 +789,23 @@ tasks.post("/:id/snooze", async (c) => {
   const b = await c.req.json<{ until: string | null }>();
   const until = checkDate(b.until);
   if (!until.ok) return c.json({ error: `until: ${until.error}` }, 400);
+  const cur = await c.env.DB.prepare(
+    "SELECT due_date, snoozed_until FROM tasks WHERE id = ? AND user_id = ?"
+  )
+    .bind(id, userId)
+    .first<Record<string, unknown>>();
+  const stored =
+    snoozeToDeadline(
+      { snoozed_until: until.value },
+      cur ?? {},
+      await todayFor(c.env.DB, userId)
+    ).snoozed_until ?? until.value;
   await c.env.DB.prepare(
     "UPDATE tasks SET snoozed_until = ?, updated_at = ? WHERE id = ? AND user_id = ?"
   )
-    .bind(until.value, now(), id, userId)
+    .bind(stored, now(), id, userId)
     .run();
-  return c.json({ ok: true, snoozed_until: until.value });
+  return c.json({ ok: true, snoozed_until: stored });
 });
 
 // --- time tracking ---

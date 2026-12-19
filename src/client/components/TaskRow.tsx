@@ -1,3 +1,4 @@
+import { useHighlightTone } from "../lib/highlight";
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import type { Task } from "../../shared/types";
@@ -117,6 +118,7 @@ export function TaskRow({
   // Arriving here from the sheet's Navigate button: scroll this row into view
   // and flash it, so landing on a long list actually shows you the task.
   const { lit } = useFocusTask(task.id);
+  const highlight = useHighlightTone(task.id);
 
   // Mark on track: advance the checkpoint to its next pulse, so the task drops
   // out of Today until then. Undoable to the exact prior pulse date.
@@ -172,7 +174,8 @@ export function TaskRow({
         // Dim the far future; hover restores full opacity so it never feels lost.
         // Suppressed mid-drag, where opacity-40 already applies.
         !isDragging && distant,
-        !isDragging && dormant
+        !isDragging && dormant,
+        !isDragging && highlight
       )}
       style={{
         ...(tint ? { backgroundColor: tint } : {}),
@@ -344,13 +347,17 @@ export function TaskRow({
             <TaskMeta task={task} hideDueSubs showCode={showCode} />
           </div>
         ) : (
-        <button
+        /* The click sits on the block and the button inside it carries the
+           keyboard: the chips below can be buttons themselves, and a button
+           cannot nest a button. */
+        <div
           onClick={(e) => (selection ? selection.onRowClick(e) : onOpen(task))}
-          className="flex-1 text-left"
+          className="min-w-0 flex-1"
         >
-          <div
+          <button
+            type="button"
             className={cn(
-              "text-sm leading-snug",
+              "block w-full text-left text-sm leading-snug",
               done
                 ? "text-subtle line-through"
                 : blocked
@@ -362,9 +369,9 @@ export function TaskRow({
             )}
           >
             {task.title}
-          </div>
+          </button>
           <TaskMeta task={task} showCode={showCode} />
-        </button>
+        </div>
         )}
 
         {/* Subtask disclosure. Sits outside the row-open button (a button cannot

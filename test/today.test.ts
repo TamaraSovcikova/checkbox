@@ -5,6 +5,7 @@ import {
   hasSubtaskDueToday,
   subtasksDueBy,
   leaveTodayBody,
+  leftTodayMessage,
   undoLeaveTodayBody,
   stalePlannedTasks,
   hasCheckpointDue,
@@ -309,13 +310,15 @@ describe("leaveTodayBody — clears every trigger, nothing else", () => {
       planned_date: null,
     });
   });
-  it("clears a today/overdue deadline (and its time)", () => {
-    expect(
-      leaveTodayBody(task({ due_date: TODAY, due_time: "15:00" }), TODAY)
-    ).toEqual({ due_date: null, due_time: null });
-    expect(leaveTodayBody(task({ due_date: "2026-07-01" }), TODAY)).toEqual({
-      due_date: null,
-    });
+  it("KEEPS a today/overdue deadline and hides the task until tomorrow", () => {
+    for (const t of [
+      task({ due_date: TODAY, due_time: "15:00" }),
+      task({ due_date: "2026-07-01" }),
+    ]) {
+      const body = leaveTodayBody(t, TODAY);
+      expect(body).toEqual({ snoozed_until: TOMORROW });
+      expect(leftTodayMessage(t, body, TODAY)).toContain("Deadline kept");
+    }
   });
   it("unschedules a today time-block", () => {
     expect(
@@ -325,7 +328,7 @@ describe("leaveTodayBody — clears every trigger, nothing else", () => {
       )
     ).toEqual({ scheduled_start: null, scheduled_end: null });
   });
-  it("clears all triggers at once but leaves area/project alone", () => {
+  it("clears all triggers at once but leaves the deadline and area/project alone", () => {
     const t = task({
       area_id: "a1",
       project_id: "p1",
@@ -337,7 +340,7 @@ describe("leaveTodayBody — clears every trigger, nothing else", () => {
     const body = leaveTodayBody(t, TODAY);
     expect(body).toEqual({
       planned_date: null,
-      due_date: null,
+      snoozed_until: TOMORROW,
       scheduled_start: null,
       scheduled_end: null,
     });
@@ -365,10 +368,9 @@ describe("leaveTodayBody — mixed reasons: clears what it can, snoozes past the
       snoozed_until: TOMORROW,
     });
   });
-  it("due today + due checkpoint: clears the deadline AND snoozes", () => {
+  it("due today + due checkpoint: snoozes, deadline untouched", () => {
     const t = task({ due_date: TODAY, checkpoint_next: TODAY });
     expect(leaveTodayBody(t, TODAY)).toEqual({
-      due_date: null,
       snoozed_until: TOMORROW,
     });
   });
@@ -412,8 +414,7 @@ describe("undoLeaveTodayBody — restores exactly the changed fields", () => {
     const body = leaveTodayBody(t, TODAY);
     expect(undoLeaveTodayBody(t, body)).toEqual({
       planned_date: TODAY,
-      due_date: TODAY,
-      due_time: "15:00",
+      snoozed_until: null,
     });
   });
 

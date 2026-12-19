@@ -25,7 +25,7 @@ export function blockedLabel(task: Task, today: string): string | null {
   if (dateBlocked(task, today)) {
     return n > 0 ? `until ${task.blocked_until} +${n}` : `until ${task.blocked_until}`;
   }
-  if (n > 0) return `${n} blocker${n > 1 ? "s" : ""}`;
+  if (n > 0) return `by ${n}`;
   return null;
 }
 

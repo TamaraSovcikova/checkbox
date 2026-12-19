@@ -336,6 +336,8 @@ export interface ViewDefault {
   sort?: string;
   group?: string;
   filter?: string; // "all" | "p1".."p4" | "overdue" | "planned"
+  // Today's "Not blocked" pick: the one filter there that outlives the visit.
+  hideBlocked?: boolean;
   // Which pane the right rail shows. The calendar and the pins used to STACK, so
   // turning the calendar on pushed every pin ~1200px below the fold; they now
   // share one slot. Only meaningful where both can appear (Today).

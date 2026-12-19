@@ -1,3 +1,4 @@
+import { useHighlightTone } from "../lib/highlight";
 import { useState } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { Project, Task } from "../../shared/types";
@@ -75,6 +76,7 @@ export function BoardCard({
   // Same jump-and-flash as the list row, so Navigate behaves identically
   // whichever view mode the destination page happens to be showing.
   const { lit } = useFocusTask(task.id);
+  const highlight = useHighlightTone(task.id);
   return (
     <div
       ref={setNodeRef}
@@ -95,7 +97,8 @@ export function BoardCard({
         !isDragging && distant,
         !isDragging && dormantTone(task, todayStr()),
         lit && FOCUS_RING,
-        optionalCardBorder(task)
+        optionalCardBorder(task),
+        !isDragging && highlight
       )}
       {...attributes}
       {...listeners}

@@ -144,7 +144,7 @@ export const TASK_FIELDS = {
   },
   snoozed_until: {
     type: ["string", "null"],
-    description: "YYYY-MM-DD, or null to un-snooze. Hidden from every active view until that day, then back untouched.",
+    description: "YYYY-MM-DD, or null to un-snooze. Hidden from every active view until that day, then back untouched. A day past a deadline still ahead is shortened to the deadline.",
   },
   blocked_until: {
     type: ["string", "null"],
@@ -1355,6 +1355,8 @@ async function handleTool(
       if (body.status != null && (body.status === "done") !== (before.status === "done")) {
         note += freedNote(r.data?.unblocked) + underNote(r.data?.open_children, r.data?.open_steps);
       }
+      if (args.snoozed_until && r.data.snoozed_until !== args.snoozed_until)
+        note += ` Snoozed only until ${r.data.snoozed_until}, its deadline.`;
       // Said out loud, because losing a deadline is not something a tool should
       // do quietly just because a flag implied it.
       if (flagOn(args.whenever)) {

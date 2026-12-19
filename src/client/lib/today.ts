@@ -129,10 +129,11 @@ export const inTodayView = (task: Task, today: string): boolean =>
   hasSubtaskDueToday(task, today) ||
   hasCheckpointDue(task, today);
 
-// The update body that removes a task from Today for good: clear EVERY trigger it
-// is safe to clear (the today plan, a today time-block, and a today/overdue
-// deadline). The two reasons that are NOT safe to clear (a subtask's own
-// deadline, a checkpoint schedule) are real data; when one of those would still
+// The update body that removes a task from Today: clear EVERY trigger it is safe
+// to clear (the today plan, a today time-block). The reasons that are NOT safe to
+// clear (the task's own deadline, a subtask's, a checkpoint schedule) are real
+// data; the deadline used to be wiped here, and a task removed while overdue lost
+// the date for good behind a toast that never said so. When one of those would still
 // hold the task in the view, snooze it to tomorrow instead. The Today view
 // already hides snoozed tasks, so Remove works for every task the view can show,
 // and the deferred reason comes back tomorrow, still true. Area and project are
@@ -149,14 +150,27 @@ export function leaveTodayBody(task: Task, today: string): Record<string, unknow
     body.scheduled_start = null;
     body.scheduled_end = null;
   }
-  if (task.due_date != null && task.due_date <= today) {
-    body.due_date = null;
-    if (task.due_time != null) body.due_time = null;
-  }
-  if (hasSubtaskDueToday(task, today) || hasCheckpointDue(task, today)) {
+  if (
+    (task.due_date != null && task.due_date <= today) ||
+    hasSubtaskDueToday(task, today) ||
+    hasCheckpointDue(task, today)
+  ) {
     body.snoozed_until = addDays(today, 1);
   }
   return body;
+}
+
+// What the toast says about a Remove, so a task coming back tomorrow is announced
+// and a kept deadline is never in doubt.
+export function leftTodayMessage(
+  task: Task,
+  body: Record<string, unknown>,
+  today: string
+): string {
+  if (body.snoozed_until == null) return "Removed from Today";
+  return task.due_date != null && task.due_date <= today
+    ? "Removed from Today until tomorrow. Deadline kept."
+    : "Removed from Today until tomorrow";
 }
 
 // The previous values of whatever leaveTodayBody would change, for a one-tap

@@ -39,6 +39,16 @@ import { QuickCapture } from "./components/QuickCapture";
 import { ProjectBoard } from "./components/ProjectBoard";
 import { ProjectFlow } from "./components/ProjectFlow";
 import { TodayBoard } from "./components/TodayBoard";
+import { TodayFilter } from "./components/TodayFilter";
+import { HighlightProvider } from "./lib/highlight";
+import {
+  NO_SELECTION,
+  NOT_BLOCKED,
+  byUnlocks,
+  matches,
+  withArea,
+  type TodaySelection,
+} from "./lib/today-filter";
 import { TaskRow } from "./components/TaskRow";
 import {
   useTaskSelection,
@@ -139,7 +149,7 @@ const VIEW_META: Record<
 
 // ── Client-side sort / group over the fetched task list ───────────────────────
 
-type SortKey = "manual" | "priority" | "due" | "title" | "created" | "code";
+type SortKey = "unlocks" | "manual" | "priority" | "due" | "title" | "created" | "code";
 // "commitment" splits a list by whether each task is something you have taken
 // on or something you might never get to (the `optional` flag). It is the axis
 // the Whenever view needs and it is not specific to that view: any list can
@@ -151,6 +161,7 @@ const SORT_LABEL: Record<SortKey, string> = {
   manual: "Manual",
   priority: "Priority",
   due: "Due date",
+  unlocks: "Unlocks the most",
   title: "Title",
   created: "Date created",
   // Codes are handed out in creation order, so this is "oldest first" with a
@@ -193,6 +204,8 @@ function sortTasks(tasks: Task[], key: SortKey): Task[] {
       return arr.sort((a, b) =>
         (a.due_date ?? "9999-99-99").localeCompare(b.due_date ?? "9999-99-99")
       );
+    case "unlocks":
+      return arr.sort(byUnlocks);
     case "title":
       return arr.sort((a, b) => a.title.localeCompare(b.title));
     case "created":
@@ -311,7 +324,10 @@ function useTaskCollection(
   const view = (vd.mode === "grid" ? "list" : vd.mode ?? "list") as ViewMode;
   const sort = (vd.sort as SortKey) ?? "manual";
   const group = (vd.group as GroupKey) ?? "none";
-  const filter = (vd.filter as FilterKey) ?? "all";
+  // Today filters through its own panel (TodayFilter), so a choice saved from the
+  // old menu must not keep hiding tasks with nothing on screen to say so.
+  const isToday = prefsKey === "/today";
+  const filter = isToday ? "all" : ((vd.filter as FilterKey) ?? "all");
 
   const setView = (m: ViewMode) => setViewDefault(prefsKey, { mode: m });
 
@@ -321,7 +337,8 @@ function useTaskCollection(
       projects.find((p) => p.id === id)?.name ?? "No project",
   };
 
-  const groups = groupTasks(sortTasks(filterTasks(tasks, filter), sort), group, names);
+  const sorted = sortTasks(filterTasks(tasks, filter), sort);
+  const groups = groupTasks(sorted, group, names);
 
   const menu = <K extends string>(
     labels: Record<K, string>,
@@ -390,7 +407,13 @@ function useTaskCollection(
     setView,
     controls,
     body,
-    sortMenu: menu(SORT_LABEL, sort, "sort"),
+    // A board keeps the order it was given until a sort is picked: the server
+    // already puts timed tasks first, then priority.
+    boardTasks: sort === "manual" ? tasks : sorted,
+    // The unlocks sort is Today's, where the highlight that explains it lives.
+    sortMenu: menu(SORT_LABEL, sort, "sort").filter(
+      (c) => isToday || c.label !== SORT_LABEL.unlocks
+    ),
     groupMenu: menu(GROUP_LABEL, group, "group"),
     filterMenu: menu(FILTER_LABEL, filter, "filter"),
   };
@@ -541,6 +564,10 @@ function SideRail({
   );
 }
 
+// The board's columns already split by stage, so it offers the orders that help
+// choose within one; the list keeps them all.
+const BOARD_SORTS = [SORT_LABEL.manual, SORT_LABEL.priority, SORT_LABEL.due, SORT_LABEL.unlocks];
+
 export function ViewPage({ name }: { name: string }) {
   const { data: tasks = [] } = useView(name);
   // Which half of Whenever is showing. Local, not a stored preference: the page
@@ -551,7 +578,6 @@ export function ViewPage({ name }: { name: string }) {
   // can't fill, so pull today's completed tasks alongside. Cheap + cached.
   const { data: completedToday = [] } = useView("completed-today");
   const meta = VIEW_META[name];
-  const { hide } = useViewPrefs();
 
   // Whenever is split by whether she has taken the task on (`optional` = might
   // never). The split is by TAB rather than by section heading now; see
@@ -585,9 +611,35 @@ export function ViewPage({ name }: { name: string }) {
       : "Nothing you are actively picking up. Whenever tasks with no deadline land here."
     : meta.empty;
 
-  const { view, setView, controls, body, sortMenu, groupMenu, filterMenu } =
-    useTaskCollection(`/${name}`, listed, emptyFor);
   const isToday = name === "today";
+  const { data: areas = [] } = useAreas();
+  const { hide, viewDefault, setViewDefault } = useViewPrefs();
+  // Today's filter. Three of the questions are about this visit and reset with
+  // it; "Not blocked" is how she likes the page, so that one is remembered. Read
+  // from the prefs rather than copied into state, which load after first render.
+  const [picks, setPicks] = useState<TodaySelection>(NO_SELECTION);
+  const selection: TodaySelection = viewDefault("/today").hideBlocked
+    ? { ...picks, blocked: [NOT_BLOCKED] }
+    : picks;
+  const pick = (next: TodaySelection) => {
+    const hideBlocked = next.blocked.length === 1 && next.blocked[0] === NOT_BLOCKED;
+    setPicks(hideBlocked ? { ...next, blocked: [] } : next);
+    if (hideBlocked !== !!viewDefault("/today").hideBlocked)
+      setViewDefault("/today", { hideBlocked });
+  };
+  const { data: projects = [] } = useProjects();
+  const placed = withArea(listed, projects);
+  const visible = isToday
+    ? listed.filter((_, i) => matches(placed[i], selection, todayStr()))
+    : listed;
+  const filtered = visible.length < listed.length;
+
+  const { view, setView, controls, body, boardTasks, sortMenu, groupMenu, filterMenu } =
+    useTaskCollection(
+      `/${name}`,
+      visible,
+      filtered ? "No tasks match your filter." : emptyFor
+    );
   const showBoard = isToday && view === "board";
   const pinScope = scopeForView(name);
   // Make a card WHERE you are: no trip through the Cards page. Same pattern
@@ -614,9 +666,30 @@ export function ViewPage({ name }: { name: string }) {
             ? (t: string) => setWheneverTab(t as WheneverTab)
             : (setView as (t: string) => void)
         }
-        sort={sortMenu}
-        group={groupMenu}
-        filter={filterMenu}
+        sort={isToday ? undefined : sortMenu}
+        group={isToday ? undefined : groupMenu}
+        filter={isToday ? undefined : filterMenu}
+        actions={
+          isToday ? (
+            <TodayFilter
+              tasks={placed}
+              areas={areas}
+              selection={selection}
+              onChange={pick}
+              sort={
+                showBoard
+                  ? sortMenu
+                      .filter((c) => c.active || BOARD_SORTS.includes(c.label))
+                      // Nothing is dragged into order here, so "Manual" would mislead.
+                      .map((c) =>
+                        c.label === SORT_LABEL.manual ? { ...c, label: "Default" } : c
+                      )
+                  : sortMenu
+              }
+              group={showBoard ? undefined : groupMenu}
+            />
+          ) : undefined
+        }
         menu={[
           { label: "New list card", onSelect: addPin.addList },
           { label: "New text card", onSelect: addPin.addNote },
@@ -652,10 +725,24 @@ export function ViewPage({ name }: { name: string }) {
           {isToday && showBoard ? (
             // The board's Done column already shows today's completed tasks, so
             // the separate CompletedToday strip is redundant here.
-            <TodayBoard open={tasks} done={completedToday} />
+            <HighlightProvider shown={visible} all={listed} onShowAll={() => pick(NO_SELECTION)}>
+              <TodayBoard open={boardTasks} done={completedToday} filtered={filtered} />
+            </HighlightProvider>
           ) : (
             <>
-              {name === "backlog" ? <BacklogBody tasks={tasks} list={body} /> : body}
+              {name === "backlog" ? (
+                <BacklogBody tasks={tasks} list={body} />
+              ) : isToday ? (
+                <HighlightProvider
+                  shown={visible}
+                  all={listed}
+                  onShowAll={() => pick(NO_SELECTION)}
+                >
+                  {body}
+                </HighlightProvider>
+              ) : (
+                body
+              )}
               {view === "list" && <BulkActionBar controls={controls} />}
               {isToday && <CompletedToday />}
             </>

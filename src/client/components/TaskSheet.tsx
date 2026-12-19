@@ -30,7 +30,7 @@ import { cn, todayStr } from "@/lib/utils";
 import {
   inTodayView,
   leaveTodayBody,
-  undoLeaveTodayBody,
+  leftTodayMessage, undoLeaveTodayBody,
   hasCheckpointDue,
 } from "../lib/today";
 import {
@@ -791,9 +791,7 @@ export function TaskSheet({
       // Mirrors useToggleToday: name the deferral so tomorrow's return
       // (subtask or checkpoint still due) is announced up front.
       toast(
-        body.snoozed_until != null
-          ? "Removed from Today until tomorrow"
-          : "Removed from Today",
+        leftTodayMessage(task, body, todayStr()),
         () => save(prev)
       );
     } else {
@@ -1458,7 +1456,10 @@ export function TaskSheet({
                     <SnoozeIcon className="h-3.5 w-3.5" /> Snooze
                   </Hint>
                   {task.snoozed_until && (
-                    <span className="text-warning">until {task.snoozed_until}</span>
+                    <span className="text-warning">
+                      until {task.snoozed_until}
+                      {task.snoozed_until === task.due_date && ", its deadline"}
+                    </span>
                   )}
                 </span>
                 <div className="mt-1.5 flex flex-wrap gap-1">
