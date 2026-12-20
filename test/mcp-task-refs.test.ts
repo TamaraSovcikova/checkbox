@@ -132,3 +132,51 @@ describe("what the connector accepts back", () => {
     ).toBe("Renamed area");
   });
 });
+
+describe("links between tasks, over the connector", () => {
+  beforeEach(() =>
+    raw.exec(`INSERT INTO tasks (id, user_id, title, parent_task_id)
+      VALUES ('uuid-three', '${USER}', 'Find the old passport', 'uuid-two')`)
+  );
+  const task = async (id: string) => JSON.parse(await call("get_task", { id })).task;
+
+  it("shows a link from both sides, each side naming the other by code", async () => {
+    await call("set_task_dependency", { task_id: "CB-1", depends_on_id: "CB-2" });
+    expect((await task("CB-1")).depends_on[0]).toMatchObject({ code: "CB-2" });
+    expect((await task("CB-2")).blocks[0]).toMatchObject({
+      code: "CB-1",
+      url: `${BASE}/task/CB-1`,
+    });
+  });
+
+  it("lets a subtask block its main task, and refuses the reverse and a longer circle", async () => {
+    expect(await call("set_task_dependency", { task_id: "CB-2", depends_on_id: "CB-3" })).toBe(
+      '"Renew the passport" (CB-2) is now blocked by "Find the old passport" (CB-3).'
+    );
+    expect(await call("set_task_dependency", { task_id: "CB-3", depends_on_id: "CB-2" })).toContain(
+      "Rejected: A main task finishes last"
+    );
+    await call("set_task_dependency", { task_id: "CB-1", depends_on_id: "CB-2" });
+    expect(await call("set_task_dependency", { task_id: "CB-3", depends_on_id: "CB-1" })).toContain(
+      "wait for each other"
+    );
+    const done = await call("complete_task", { id: "CB-3" });
+    expect(done).toContain("Now unblocked, not planned: Renew the passport (CB-2)");
+  });
+
+  it("never quotes a uuid, and says when there was nothing to remove", async () => {
+    const pair = { task_id: "CB-1", depends_on_id: "CB-2" };
+    const said = [
+      await call("set_task_dependency", pair),
+      await call("remove_task_dependency", { task_id: "CB-2", depends_on_id: "CB-1" }),
+      await call("remove_task_dependency", pair),
+      await call("link_tasks", { task_id: "CB-1", linked_id: "CB-2" }),
+      await call("unlink_tasks", { task_id: "CB-2", linked_id: "CB-1" }),
+      await call("unlink_tasks", { task_id: "CB-2", linked_id: "CB-1" }),
+    ];
+    expect(said.join()).not.toContain("uuid");
+    expect(said.map((s) => s.startsWith("Nothing removed"))).toEqual([
+      false, true, false, false, false, true,
+    ]);
+  });
+});

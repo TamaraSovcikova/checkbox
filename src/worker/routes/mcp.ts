@@ -577,7 +577,7 @@ export const TOOLS = [
   {
     name: "get_task",
     description:
-      "Return one task fully hydrated (labels, checklist subtasks, dependencies/blocks).",
+      "Return one task with its labels and checklist (`subtasks`), and every task it is linked to: `depends_on` (what blocks it), `blocks` (what it blocks), `related`, `children` (its subtasks, full tasks of their own) and `parent` (the main task it is part of).",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -758,7 +758,7 @@ export const TOOLS = [
   },
   {
     name: "remove_task_dependency",
-    description: "Remove a dependency link (task_id no longer waits on depends_on_id).",
+    description: "Remove a block, from either side: task_id is the task that waits, depends_on_id the one blocking it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1062,8 +1062,17 @@ function withRefs<T extends Record<string, unknown>>(
   base: string
 ): T & { code: string | null; url: string | null } {
   const code = taskCode(task.seq as number | null);
+  // The tasks it is linked to are named the same way, or a session asked "what
+  // does this block?" has only a uuid to answer with.
+  const linked: Record<string, unknown> = {};
+  for (const key of ["depends_on", "blocks", "related", "children", "parent"]) {
+    const v = task[key];
+    if (Array.isArray(v)) linked[key] = v.map((t) => withRefs(t, base));
+    else if (v) linked[key] = withRefs(v as Record<string, unknown>, base);
+  }
   return {
     ...task,
+    ...linked,
     code,
     // By CODE, not by uuid: the link and the thing she reads out are then the
     // same string, and a link she can retype is worth more than a shorter one.
@@ -1073,6 +1082,18 @@ function withRefs<T extends Record<string, unknown>>(
 
 const decorate = (tasks: Record<string, unknown>[], base: string) =>
   tasks.map((t) => withRefs(t, base));
+
+// Tasks by title and code, for a reply that will be read out to the user.
+async function nameTasks(db: D1Database, userId: string, ids: string[]): Promise<string[]> {
+  const { results } = await db
+    .prepare(`SELECT id, seq, title FROM tasks WHERE user_id = ? AND id IN (${ids.map(() => "?").join(",")})`)
+    .bind(userId, ...ids)
+    .all<{ id: string; seq: number | null; title: string }>();
+  return ids.map((id) => {
+    const t = results.find((x) => x.id === id);
+    return t ? `"${t.title}"${t.seq ? ` (${taskCode(t.seq)})` : ""}` : "that task";
+  });
+}
 
 // Resolve whatever the client passed as a task id into a real one.
 //
@@ -2121,17 +2142,24 @@ async function handleTool(
       await db.prepare(
         "INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_id) VALUES (?, ?)"
       ).bind(taskId, dep).run();
-      return text(`Task ${taskId} now waits on ${dep}.`);
+      const [task, blocker] = await nameTasks(db, userId, [taskId, dep]);
+      return text(`${task} is now blocked by ${blocker}.`);
     }
 
     // ── remove_task_dependency ────────────────────────────────────────────────
     case "remove_task_dependency": {
       const taskId = args.task_id as string;
       if (!(await ownsTask(db, userId, taskId))) return text(`Task ${taskId} not found.`);
-      await db.prepare(
+      const res = await db.prepare(
         "DELETE FROM task_dependencies WHERE task_id = ? AND depends_on_id = ?"
       ).bind(taskId, args.depends_on_id).run();
-      return text(`Removed dependency ${taskId} -> ${args.depends_on_id}.`);
+      const [task, blocker] = await nameTasks(db, userId, [taskId, String(args.depends_on_id)]);
+      // Getting the two the wrong way round is easy, and used to read as success.
+      return text(
+        res.meta.changes
+          ? `${task} is no longer blocked by ${blocker}.`
+          : `Nothing removed: ${task} was not blocked by ${blocker}. Check which of the two waits on the other.`
+      );
     }
 
     // ── link_tasks ────────────────────────────────────────────────────────────
@@ -2146,7 +2174,7 @@ async function handleTool(
         "INSERT OR IGNORE INTO task_links (task_id, linked_id) VALUES (?, ?)"
       );
       await db.batch([ins.bind(taskId, other), ins.bind(other, taskId)]);
-      return text(`Linked ${taskId} and ${other} as related.`);
+      return text(`Linked ${(await nameTasks(db, userId, [taskId, other])).join(" and ")} as related.`);
     }
 
     // ── unlink_tasks ──────────────────────────────────────────────────────────
@@ -2157,8 +2185,13 @@ async function handleTool(
       const del = db.prepare(
         "DELETE FROM task_links WHERE task_id = ? AND linked_id = ?"
       );
-      await db.batch([del.bind(taskId, other), del.bind(other, taskId)]);
-      return text(`Unlinked ${taskId} and ${other}.`);
+      const gone = await db.batch([del.bind(taskId, other), del.bind(other, taskId)]);
+      const names = (await nameTasks(db, userId, [taskId, other])).join(" and ");
+      return text(
+        gone.some((g) => g.meta.changes)
+          ? `${names} are no longer related.`
+          : `Nothing removed: ${names} were not linked as related.`
+      );
     }
 
     // ── Cadence trackers ─────────────────────────────────────────────────────
