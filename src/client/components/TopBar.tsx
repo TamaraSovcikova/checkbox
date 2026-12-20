@@ -25,6 +25,7 @@ export type MenuChoice = {
 
 export function TopBar<T extends string>({
   title,
+  heading,
   icon,
   tabs,
   activeTab,
@@ -37,6 +38,8 @@ export function TopBar<T extends string>({
   below,
 }: {
   title: string;
+  // Replaces the plain title where the page is one of a pair (Today / Tomorrow).
+  heading?: ReactNode;
   icon?: ReactNode;
   tabs?: Tab<T>[];
   activeTab?: T;
@@ -62,9 +65,11 @@ export function TopBar<T extends string>({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <div className="flex min-w-0 basis-full items-center gap-2.5 sm:basis-auto">
         {icon && <span className="shrink-0 text-primary">{icon}</span>}
-        <h1 className="truncate text-xl font-bold tracking-tight text-foreground">
-          {title}
-        </h1>
+        {heading ?? (
+          <h1 className="truncate text-xl font-bold tracking-tight text-foreground">
+            {title}
+          </h1>
+        )}
         {menu && menu.length > 0 && (
           <ChoiceMenu
             align="start"

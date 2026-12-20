@@ -6,6 +6,7 @@ import { TopBar, type Tab, type MenuChoice } from "./TopBar";
 // rest of pages.tsx.
 export function Header<T extends string>(props: {
   title: string;
+  heading?: ReactNode;
   icon?: ReactNode;
   tabs?: Tab<T>[];
   activeTab?: T;

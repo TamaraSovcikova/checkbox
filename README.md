@@ -18,7 +18,7 @@ Screenshots use a demo account with invented data.
 
 ## Features
 
-- **Two dates per task:** a deadline and a planned day. Today lists planned, due and overdue tasks, plus tasks with a subtask due today.
+- **Two dates per task:** a deadline and a planned day. Today lists planned, due and overdue tasks, plus tasks with a subtask due today. A Tomorrow page shows the next day and reschedules what is still open.
 - **Focus:** an ordered shortlist for the current day. The first item is marked Now. The list clears overnight and unfinished items can be carried over.
 - **Dependencies:** tasks can block other tasks. The Flow view lays out each project's chain. Completing the last blocker plans the waiting task for today.
 - **Bulk editing:** Ctrl/Cmd-click and Shift-click selection on lists and boards. Bulk plan, deadline, snooze, priority, move and focus.

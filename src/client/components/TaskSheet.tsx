@@ -29,6 +29,7 @@ import { taskHomePath, taskHomeLabel } from "../lib/use-focus-task";
 import { cn, todayStr } from "@/lib/utils";
 import {
   inTodayView,
+  joinTodayBody,
   leaveTodayBody,
   leftTodayMessage, undoLeaveTodayBody,
   hasCheckpointDue,
@@ -794,7 +795,7 @@ export function TaskSheet({
         () => save(prev)
       );
     } else {
-      save({ planned_date: todayStr() });
+      save(joinTodayBody(task, todayStr()));
       setPlannedDate(todayStr());
       toast("Added to Today");
     }

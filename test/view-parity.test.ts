@@ -67,7 +67,7 @@ async function mcpIds(view: string) {
 }
 
 describe("app and connector list the same tasks", () => {
-  for (const view of ["today", "upcoming", "overdue", "backlog", "whenever", "parked", "snoozed", "logbook"]) {
+  for (const view of ["today", "tomorrow", "upcoming", "overdue", "backlog", "whenever", "parked", "snoozed", "logbook"]) {
     it(view, async () => {
       expect(await mcpIds(view)).toEqual(await appIds(view));
     });

@@ -39,6 +39,7 @@ import { QuickCapture } from "./components/QuickCapture";
 import { ProjectBoard } from "./components/ProjectBoard";
 import { ProjectFlow } from "./components/ProjectFlow";
 import { TodayBoard } from "./components/TodayBoard";
+import { DaySwitch } from "./components/DaySwitch";
 import { TodayFilter } from "./components/TodayFilter";
 import { HighlightProvider } from "./lib/highlight";
 import {
@@ -650,6 +651,7 @@ export function ViewPage({ name }: { name: string }) {
     <div>
       <Header
         title={meta.title}
+        heading={isToday ? <DaySwitch day="today" /> : undefined}
         icon={<meta.icon className={ICON_SIZE} />}
         // Only Today has a second shape. Everywhere else a lone "List" tab is
         // just a label pretending to be a control, so show no tab bar at all.

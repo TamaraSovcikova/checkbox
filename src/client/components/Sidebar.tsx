@@ -4,7 +4,7 @@ import {
   useState,
   useEffect,
   type ComponentType, type ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useDroppable } from "@dnd-kit/core";
 import type { Area, Label } from "../../shared/types";
 import {
@@ -160,6 +160,8 @@ function NavItem({
   const Icon = def.icon;
   const closeNav = useSidebarNav();
   const { ref, isOver } = useDrop(dropForView(def.to));
+  // Tomorrow is the other half of the Today page.
+  const onTomorrow = useLocation().pathname === "/tomorrow" && def.to === "/today";
   return (
     <div ref={ref} className="group flex items-center">
       <NavLink
@@ -171,7 +173,7 @@ function NavItem({
         className={({ isActive }) =>
           cn(
             "flex flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
-            isActive
+            isActive || onTomorrow
               ? "bg-surface-2 text-foreground"
               : "text-muted hover:bg-surface-2/60 hover:text-foreground",
             isOver && "ring-1 ring-primary"

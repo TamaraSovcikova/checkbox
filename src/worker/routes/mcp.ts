@@ -216,7 +216,7 @@ export const TOOLS = [
   {
     name: "list_tasks",
     description:
-      "List tasks. Use `view` for smart views (today/upcoming/overdue/backlog/logbook), or filter by project_id/area_id/status.",
+      "List tasks. Use `view` for smart views (today/tomorrow/upcoming/overdue/backlog/logbook), or filter by project_id/area_id/status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -224,6 +224,7 @@ export const TOOLS = [
           type: "string",
           enum: [
             "today",
+            "tomorrow",
             "upcoming",
             "overdue",
             "backlog",
@@ -235,7 +236,7 @@ export const TOOLS = [
             "completed-today",
           ],
           description:
-            "Smart view filter. `whenever` is the no-deadline-ever pool (hobby goals, things to read): browse it when there is spare time, never schedule from it.",
+            "Smart view filter. `tomorrow` is what falls on that day (due, planned, or a step due), not what is still open from today. `whenever` is the no-deadline-ever pool (hobby goals, things to read): browse it when there is spare time, never schedule from it.",
         },
         project_id: { type: "string" },
         area_id: { type: "string" },

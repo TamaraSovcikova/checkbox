@@ -12,6 +12,7 @@ import { addDaysIso } from "../../shared/tz";
 
 export const TASK_VIEWS = [
   "today",
+  "tomorrow",
   "upcoming",
   "overdue",
   "backlog",
@@ -86,6 +87,27 @@ export function viewQuery(
               ORDER BY due_time IS NULL, due_time, priority`,
         binds: [userId, today, today, today, today, today, today, today],
       };
+
+    // Tomorrow: what the day itself brings, which is every Today reason falling on
+    // exactly that day. What is merely still open from today is NOT here: the page
+    // shows that separately, or this would repeat the whole Today list.
+    // A task set aside until tomorrow counts too when a date already passed would
+    // put it straight back in Today.
+    case "tomorrow": {
+      const day = addDaysIso(today, 1);
+      return {
+        sql: `SELECT * FROM tasks WHERE ${OPEN}
+                AND parked_at IS NULL
+                AND (due_date = ? OR planned_date = ? OR substr(scheduled_start,1,10) = ?
+                     OR checkpoint_next = ?
+                     OR (snoozed_until = ? AND (due_date < ? OR planned_date < ? OR checkpoint_next < ?))
+                     OR EXISTS (SELECT 1 FROM subtasks s
+                                 WHERE s.task_id = tasks.id AND s.done = 0 AND s.due_date = ?))
+                ${NOT_SNOOZED}
+              ORDER BY due_time IS NULL, due_time, priority`,
+        binds: [userId, day, day, day, day, day, day, day, day, day, day],
+      };
+    }
 
     // Upcoming: everything dated ahead of today. That means due dates, and ALSO a
     // task planned for a future day that carries no deadline at all.

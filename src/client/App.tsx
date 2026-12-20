@@ -18,6 +18,7 @@ import { ReviewPage } from "./ReviewPage";
 import { TaskLinkPage } from "./TaskLinkPage";
 import { SharePage } from "./SharePage";
 import { MailInboxPage } from "./components/MailInbox";
+import { TomorrowPage } from "./TomorrowPage";
 import { ListsPage } from "./components/ListsPage";
 import { CadencesPage } from "./components/Cadences";
 
@@ -90,6 +91,7 @@ export default function App() {
             <Route element={<AppShell />}>
               <Route index element={<Navigate to="/today" replace />} />
               <Route path="today" element={<ViewPage key="today" name="today" />} />
+              <Route path="tomorrow" element={<TomorrowPage />} />
               <Route path="upcoming" element={<ViewPage name="upcoming" />} />
               <Route path="overdue" element={<ViewPage name="overdue" />} />
               <Route path="backlog" element={<ViewPage name="backlog" />} />

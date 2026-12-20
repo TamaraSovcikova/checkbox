@@ -2,7 +2,7 @@ import type { Task } from "../../shared/types";
 import { useUpdateTask } from "./queries";
 import { useToast } from "./toast";
 import { todayStr } from "./utils";
-import { inTodayView, leaveTodayBody, leftTodayMessage, undoLeaveTodayBody } from "./today";
+import { inTodayView, joinTodayBody, leaveTodayBody, leftTodayMessage, undoLeaveTodayBody } from "./today";
 
 // Toggle a task's membership of Today, from any surface (row, board card, grid
 // card, the sheet). Add just marks intent (planned_date) without touching the
@@ -31,7 +31,7 @@ export function useToggleToday() {
         () => update.mutate({ id: task.id, body: prev })
       );
     } else {
-      update.mutate({ id: task.id, body: { planned_date: today } });
+      update.mutate({ id: task.id, body: joinTodayBody(task, today) });
       toast("Added to Today");
     }
   };

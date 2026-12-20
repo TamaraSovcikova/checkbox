@@ -40,12 +40,14 @@ export function QuickCapture({
   defaultAreaId,
   defaultProjectId,
   defaultPlannedDate,
+  label = "Add a task",
 }: {
   defaultAreaId?: string | null;
   defaultProjectId?: string | null;
   // Capturing while on Today should land the task in Today, not silently in the
   // Backlog. planned_date does that without inventing a due date.
   defaultPlannedDate?: string | null;
+  label?: string;
 }) {
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
@@ -216,8 +218,8 @@ export function QuickCapture({
           onClick={(e) => syncCaret(e.currentTarget)}
           onKeyDown={onKeyDown}
           onBlur={() => setMenuDismissed(true)}
-          aria-label="Add a task"
-          placeholder="Add a task"
+          aria-label={label}
+          placeholder={label}
           className="bg-surface-2/40 pl-9 pr-16 transition-colors hover:bg-surface-2/60 focus:bg-surface"
         />
         {/* Only once there is something to submit: an empty box does not need to

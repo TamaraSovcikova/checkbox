@@ -10,6 +10,7 @@ export const views = new Hono<{ Bindings: Bindings }>();
 
 const APP_VIEWS: TaskView[] = [
   "today",
+  "tomorrow",
   "upcoming",
   "overdue",
   "backlog",

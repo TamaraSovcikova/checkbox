@@ -124,10 +124,31 @@ export function stalePlannedTasks(
 // a task planned for today AND carrying a due subtask offered Remove, cleared the
 // plan, toasted success, and stayed in the view. Remove now defers what it cannot
 // clear (see leaveTodayBody), so the lit state and the view agree by definition.
+//
+// A task set aside until a later day is not in the view, whatever its dates say.
+export const isSetAside = (task: Task, today: string): boolean =>
+  task.snoozed_until != null && task.snoozed_until > today;
+
 export const inTodayView = (task: Task, today: string): boolean =>
-  inToday(task, today) ||
-  hasSubtaskDueToday(task, today) ||
-  hasCheckpointDue(task, today);
+  !isSetAside(task, today) &&
+  (inToday(task, today) ||
+    hasSubtaskDueToday(task, today) ||
+    hasCheckpointDue(task, today));
+
+// The update body that puts a task on Today. Ends a snooze too, which would
+// otherwise keep the task hidden behind a toast saying it was added.
+export const joinTodayBody = (task: Task, today: string): Record<string, unknown> => ({
+  planned_date: today,
+  ...(isSetAside(task, today) ? { snoozed_until: null } : {}),
+});
+
+// The update body that moves a task from Today to a later day. Deadlines are
+// kept: one that has already passed is held back by a snooze until that day.
+export function moveToDayBody(task: Task, today: string, day: string): Record<string, unknown> {
+  const body = leaveTodayBody(task, today);
+  if (body.snoozed_until) body.snoozed_until = day;
+  return { ...body, planned_date: day };
+}
 
 // The update body that removes a task from Today: clear EVERY trigger it is safe
 // to clear (the today plan, a today time-block). The reasons that are NOT safe to
