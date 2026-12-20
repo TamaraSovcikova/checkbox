@@ -184,9 +184,8 @@ export interface TaskRef {
   title: string;
   seq?: number | null;
   status: TaskStatus;
-  // Carried on BLOCKER refs so a blocked task can say when its blocker is owed
-  // without making you open the blocker to find out. Optional because most refs
-  // (related links, review lists) neither need nor set it.
+  // Carried on a task's links so it can say when each one is owed without making
+  // you open it to find out. Optional because review lists neither need nor set it.
   due_date?: string | null;
 }
 

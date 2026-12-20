@@ -1,3 +1,5 @@
+import { subtaskOrderProblem } from "./order";
+
 // Can this task sit under that one? Returns what is wrong, or null.
 //
 // Walks up from the new parent: if the walk meets the task itself, the two would
@@ -35,7 +37,7 @@ export async function parentProblem(
     if (!row) return hops === 0 ? "parent_task_id not found" : null;
     cur = row.parent_task_id;
   }
-  return null;
+  return taskId ? subtaskOrderProblem(db, userId, taskId, String(parentId)) : null;
 }
 
 // Deleting a task leaves the cards under it alone. The foreign key cascades, so

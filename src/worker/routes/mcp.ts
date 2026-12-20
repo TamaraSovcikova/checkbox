@@ -8,6 +8,7 @@
 //     claude.ai "Add custom connector"), whose UI only takes a URL + OAuth and
 //     has no header field. The token rides in the registered URL instead.
 
+import { blockProblem } from "../lib/order";
 import { Hono } from "hono";
 import type { Bindings } from "../db";
 import { resolveBearerUser, uuid, now } from "../db";
@@ -745,7 +746,7 @@ export const TOOLS = [
   {
     name: "set_task_dependency",
     description:
-      "Make one task depend on (be blocked by) another: task_id waits on depends_on_id. Rejects self-links and cycles.",
+      "Make one task depend on (be blocked by) another: task_id waits on depends_on_id. To say A blocks B, pass task_id B and depends_on_id A. A subtask may block its main task, only when the user says it has to come first; a main task cannot block its own subtask. Rejects any link that would leave tasks waiting on each other in a circle.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2115,10 +2116,8 @@ async function handleTool(
       if (!dep || dep === taskId) return text("Invalid dependency (a task cannot depend on itself).");
       if (!(await ownsTask(db, userId, taskId)) || !(await ownsTask(db, userId, dep)))
         return text("Task not found.");
-      const reverse = await db.prepare(
-        "SELECT 1 FROM task_dependencies WHERE task_id = ? AND depends_on_id = ?"
-      ).bind(dep, taskId).first();
-      if (reverse) return text("Rejected: that would create a cycle.");
+      const problem = await blockProblem(db, userId, taskId, dep);
+      if (problem) return text(`Rejected: ${problem}`);
       await db.prepare(
         "INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_id) VALUES (?, ?)"
       ).bind(taskId, dep).run();

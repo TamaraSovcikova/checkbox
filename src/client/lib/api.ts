@@ -42,6 +42,17 @@ async function http<T>(url: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json<T>();
 }
 
+// What the server said was wrong, in its own words, for showing on screen.
+export function errorText(e: unknown): string {
+  try {
+    const said = JSON.parse(String((e as Error).message).replace(/^\d+ /, ""));
+    if (typeof said.error === "string") return said.error;
+  } catch {
+    // Not one of ours: a network failure, or a page instead of JSON.
+  }
+  return "That did not save. Try again.";
+}
+
 export type Me = {
   userId: string;
   email: string;

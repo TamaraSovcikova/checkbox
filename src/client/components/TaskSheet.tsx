@@ -64,8 +64,7 @@ import {
   SubtaskIcon,
 } from "../lib/icons";
 import { TimeTracker } from "./TimeTracker";
-import { BlockedEditor } from "./DependencyEditor";
-import { RelatedEditor } from "./RelatedEditor";
+import { LinksEditor } from "./LinksEditor";
 import { PartOf, SubtaskCards } from "./SubtaskCards";
 import { SectionPicker } from "./SectionPicker";
 import { AttachmentList } from "./AttachmentList";
@@ -1404,15 +1403,12 @@ export function TaskSheet({
               </div>
             )}
 
-            {/* Connections. Two controls now, not four: "Blocked" asks the one
-                question (what is this waiting on?) and offers the three kinds
-                of answer, and "Link" is the separate, non-blocking relation. It
-                was three blocked-shaped chips in a row, which read as three
-                unrelated features and made you choose the storage before you
-                had finished having the thought. */}
-            <div className="flex flex-wrap items-start gap-2 border-t border-border pt-3">
-              <BlockedEditor task={task} />
-              <RelatedEditor task={task} />
+            {/* Connections: what this waits on, what waits on it, what belongs
+                with it. One control adds any of them. Keyed, because the sheet
+                does not remount when a link swaps the task, and a half-open
+                picker belongs to the task it was opened on. */}
+            <div className="border-t border-border pt-3">
+              <LinksEditor key={task.id} task={task} />
             </div>
 
             </div>

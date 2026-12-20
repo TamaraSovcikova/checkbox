@@ -16,6 +16,7 @@ import {
   DATES_THAT_UNFLAG,
 } from "../../shared/dates";
 import { findNewlyUnblocked } from "../lib/unblock";
+import { blockProblem } from "../lib/order";
 import { parentProblem, detachChildren } from "../lib/parent";
 import { applyParkRule } from "../../shared/park";
 import { parseTaskCode, looksLikeIdPrefix } from "../../shared/taskCode";
@@ -879,8 +880,8 @@ tasks.post("/:id/time-spent", async (c) => {
 });
 
 // --- dependencies ("blocked by") ---
-// Add a blocker: `id` waits on `depends_on_id`. Rejects self-links, duplicate,
-// and the immediate reverse edge (which would deadlock the pair).
+// Add a blocker: `id` waits on `depends_on_id`. Refuses a link that would leave a
+// circle of tasks waiting on each other (lib/order).
 tasks.post("/:id/dependencies", async (c) => {
   const userId = await getUserId(c);
   const id = c.req.param("id");
@@ -889,12 +890,8 @@ tasks.post("/:id/dependencies", async (c) => {
   if (!dep || dep === id) return c.json({ error: "invalid dependency" }, 400);
   if (!(await ownsTask(c.env.DB, userId, id)) || !(await ownsTask(c.env.DB, userId, dep)))
     return c.json({ error: "not found" }, 404);
-  const reverse = await c.env.DB.prepare(
-    "SELECT 1 FROM task_dependencies WHERE task_id = ? AND depends_on_id = ?"
-  )
-    .bind(dep, id)
-    .first();
-  if (reverse) return c.json({ error: "would create a cycle" }, 400);
+  const problem = await blockProblem(c.env.DB, userId, id, dep);
+  if (problem) return c.json({ error: problem }, 400);
   await c.env.DB.prepare(
     "INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_id) VALUES (?, ?)"
   )

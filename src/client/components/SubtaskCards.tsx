@@ -1,15 +1,22 @@
 import { useState } from "react";
 import type { Task } from "../../shared/types";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
 import { useTaskUI } from "../lib/ui-context";
 import { useCompleteTask, useTaskInvalidate } from "../lib/queries";
+import { useCompletedToast } from "../lib/completion";
+import { useToast } from "../lib/toast";
 import { taskCode } from "../../shared/taskCode";
 import { AddIcon, SubtaskIcon } from "../lib/icons";
-import { cn } from "@/lib/utils";
+import { cn, todayStr } from "@/lib/utils";
+import { dueLabel } from "../lib/due";
 
 // Subtasks are full tasks that sit under this one (parent_task_id): each has
 // its own code and dates and opens on its own. The checklist below them is for
 // small steps that only need a tick. One level deep: a subtask has no subtasks.
+//
+// A subtask does not block the task it is part of unless "Do first" says so. If
+// they all did, every task with subtasks would read as blocked and drop out of
+// sight under Today's "Not blocked" filter.
 
 export function PartOf({ task }: { task: Task }) {
   const { open } = useTaskUI();
@@ -45,11 +52,33 @@ export function SubtaskCards({ task }: { task: Task }) {
   const { open } = useTaskUI();
   const complete = useCompleteTask();
   const invalidate = useTaskInvalidate();
+  const completed = useCompletedToast();
+  const { toast } = useToast();
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   if (task.parent) return null;
   const kids = task.children ?? [];
   const done = kids.filter((k) => k.status === "done").length;
+
+  const first = new Set((task.depends_on ?? []).map((d) => d.id));
+
+  async function toggleFirst(id: string) {
+    try {
+      await (first.has(id) ? api.removeDependency(task.id, id) : api.addDependency(task.id, id));
+    } catch (e) {
+      toast(errorText(e));
+    }
+    invalidate();
+  }
+
+  async function tick(k: { id: string; status: string }) {
+    const done = k.status !== "done";
+    const result = await complete.mutateAsync({ id: k.id, done });
+    if (done)
+      completed({ recurrence: null }, result, () =>
+        complete.mutate({ id: k.id, done: false })
+      );
+  }
 
   async function add() {
     const t = title.trim();
@@ -92,10 +121,7 @@ export function SubtaskCards({ task }: { task: Task }) {
             <button
               type="button"
               aria-label={`${k.status === "done" ? "Reopen" : "Finish"} ${k.title}`}
-              onClick={async () => {
-                await complete.mutateAsync({ id: k.id, done: k.status !== "done" });
-                invalidate();
-              }}
+              onClick={() => tick(k)}
               className={cn(
                 "grid h-4 w-4 shrink-0 place-items-center rounded-full border border-muted text-[10px] transition-colors hover:border-primary",
                 k.status === "done" && "border-primary bg-primary text-white"
@@ -112,11 +138,36 @@ export function SubtaskCards({ task }: { task: Task }) {
               <span className={cn("min-w-0 flex-1", k.status === "done" && "text-subtle line-through")}>
                 {k.title}
               </span>
-              {k.due_date && <span className="shrink-0 text-[11px] text-subtle">{k.due_date}</span>}
+              {k.status !== "done" && k.due_date && (
+                <span className="shrink-0 text-[11px] text-subtle">
+                  due {dueLabel(k.due_date, todayStr())}
+                </span>
+              )}
               {k.seq != null && (
                 <span className="shrink-0 font-mono text-[11px] text-subtle">{taskCode(k.seq)}</span>
               )}
             </button>
+            {(k.status !== "done" || first.has(k.id)) && (
+              <button
+                type="button"
+                aria-pressed={first.has(k.id)}
+                aria-label={`${k.title}: do first`}
+                title={
+                  first.has(k.id)
+                    ? "The main task is blocked until this is done. Click to undo."
+                    : "Block the main task until this is done"
+                }
+                onClick={() => toggleFirst(k.id)}
+                className={cn(
+                  "shrink-0 rounded border px-1.5 py-0.5 text-[11px] transition-colors",
+                  first.has(k.id)
+                    ? "border-warning text-warning"
+                    : "border-dashed border-input text-subtle hover:border-primary/50 hover:text-foreground"
+                )}
+              >
+                {first.has(k.id) ? "blocks this task" : "Do first"}
+              </button>
+            )}
           </li>
         ))}
       </ul>

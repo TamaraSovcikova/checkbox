@@ -85,12 +85,8 @@ describe("related links are symmetric", () => {
 
   it("both tasks hydrate the other as related", async () => {
     await link("t1", "t2");
-    expect((await getTask("t1")).related).toEqual([
-      { id: "t2", title: "Renew the passport", status: "todo" },
-    ]);
-    expect((await getTask("t2")).related).toEqual([
-      { id: "t1", title: "Book the flights", status: "todo" },
-    ]);
+    expect((await getTask("t1")).related).toMatchObject([{ id: "t2", title: "Renew the passport", status: "todo" }]);
+    expect((await getTask("t2")).related).toMatchObject([{ id: "t1", title: "Book the flights", status: "todo" }]);
   });
 
   // The link has no "from", so removing it from the far end must work: the sheet

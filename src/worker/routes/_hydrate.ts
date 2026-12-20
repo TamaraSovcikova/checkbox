@@ -60,7 +60,7 @@ export async function hydrateTasks(
   const blkRows = await chunkedIn(
     db,
     ids,
-    (ph) => `SELECT d.depends_on_id AS blocker_id, d.task_id, t.seq, t.title, t.status
+    (ph) => `SELECT d.depends_on_id AS blocker_id, d.task_id, t.seq, t.title, t.status, t.due_date
        FROM task_dependencies d JOIN tasks t ON t.id = d.task_id
        WHERE d.depends_on_id IN (${ph})`
   );
@@ -70,7 +70,7 @@ export async function hydrateTasks(
   const linkRows = await chunkedIn(
     db,
     ids,
-    (ph) => `SELECT k.task_id, k.linked_id, t.title, t.status
+    (ph) => `SELECT k.task_id, k.linked_id, t.seq, t.title, t.status, t.due_date
        FROM task_links k JOIN tasks t ON t.id = k.linked_id
        WHERE k.task_id IN (${ph})`
   );
@@ -126,14 +126,26 @@ export async function hydrateTasks(
   const blocksByTask = new Map<string, unknown[]>();
   for (const r of blkRows as Record<string, unknown>[]) {
     const arr = blocksByTask.get(r.blocker_id as string) ?? [];
-    arr.push({ id: r.task_id, seq: r.seq ?? null, title: r.title, status: r.status });
+    arr.push({
+      id: r.task_id,
+      seq: r.seq ?? null,
+      title: r.title,
+      status: r.status,
+      due_date: r.due_date ?? null,
+    });
     blocksByTask.set(r.blocker_id as string, arr);
   }
 
   const linksByTask = new Map<string, unknown[]>();
   for (const r of linkRows as Record<string, unknown>[]) {
     const arr = linksByTask.get(r.task_id as string) ?? [];
-    arr.push({ id: r.linked_id, title: r.title, status: r.status });
+    arr.push({
+      id: r.linked_id,
+      seq: r.seq ?? null,
+      title: r.title,
+      status: r.status,
+      due_date: r.due_date ?? null,
+    });
     linksByTask.set(r.task_id as string, arr);
   }
 
